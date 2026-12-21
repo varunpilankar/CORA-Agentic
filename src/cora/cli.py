@@ -6,7 +6,11 @@ import glob
 import os
 import subprocess
 import time
-from google.antigravity import Agent, types
+try:
+    from google.antigravity import Agent, types
+except ImportError:
+    Agent = None
+    types = None
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.formatted_text import HTML
