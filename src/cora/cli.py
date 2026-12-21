@@ -57,6 +57,52 @@ async def smart_prompt_input(prompt_label: str, prose_mode: bool = False) -> str
 
 active_live: Live | None = None
 
+KNOWN_COMMANDS = {
+    "/project", "/git", "/branch", "/role", "/new-profile",
+    "/model", "/draft", "/session", "/logs", "/undo",
+    "/cleanup", "/reload", "/handoff", "/back", "/exit", "/quit",
+}
+BARE_COMMANDS = {"exit", "quit", "audit", "review"}
+
+class NavBack(Exception):
+    """Raised when user explicitly enters /back or presses Ctrl+C inside a sub-menu."""
+
+class NavExit(Exception):
+    """Raised when user explicitly enters /exit or /quit."""
+
+class NavJump(Exception):
+    """Raised when user types another exact KNOWN_COMMAND (e.g., /project) while inside a sub-menu."""
+    def __init__(self, target_cmd: str):
+        self.target_cmd = target_cmd
+
+def parse_exact_command(raw: str) -> tuple[str | None, str]:
+    """Returns (command, arg) ONLY for single-line exact matches against KNOWN_COMMANDS or BARE_COMMANDS.
+    Paths (/Users/...), URLs (https://...), branch names (feat/x), and multi-line pastes return (None, raw)."""
+    stripped = raw.strip()
+    if not stripped or "\n" in stripped:
+        return None, stripped
+    parts = stripped.split(None, 1)
+    head = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    if head in KNOWN_COMMANDS or (head in BARE_COMMANDS and not arg):
+        return head, arg
+    return None, stripped
+
+def menu_ask(prompt_text: str, default: str = "") -> str:
+    """Collision-safe sub-menu prompt: paths (/Users/...) & URLs pass through; exact /back, /exit, or /<cmd> navigate cleanly."""
+    try:
+        ans = Prompt.ask(f"{prompt_text} [dim](/back, /exit)[/dim]", default=default).strip() if default != "" else Prompt.ask(f"{prompt_text} [dim](/back, /exit)[/dim]").strip()
+    except (KeyboardInterrupt, EOFError):
+        raise NavBack()
+    cmd, _ = parse_exact_command(ans)
+    if cmd == "/back":
+        raise NavBack()
+    if cmd in ("/exit", "/quit"):
+        raise NavExit()
+    if cmd in KNOWN_COMMANDS:
+        raise NavJump(ans)
+    return ans
+
 def resolve_indexed_choice(raw: str, items: list, key_fn=lambda x: x):
     val = raw.strip()
     if val.isdigit():
@@ -120,7 +166,7 @@ def handle_git_workflow(repo_path: str, ask_first: bool = False):
     commit_msg = Prompt.ask("Commit message", default="chore: update via CORA-Agentic").strip()
 
     if choice == "2":
-        new_branch = Prompt.ask("New branch name").strip()
+        new_branch = menu_ask("New branch name")
         if new_branch:
             subprocess.run(["git", "checkout", "-b", new_branch], cwd=repo_path, check=True)
             info = get_git_status_info(repo_path)
@@ -288,7 +334,18 @@ async def run_cli():
                 proj = os.path.basename(active_repo)
                 is_prose = profile.get("output_mode") == "prose"
                 console.print(f"\n[bold cyan]{proj}[/bold cyan] [{badge}] ([magenta]{active_role_key}[/magenta] | [blue]{active_model_key}[/blue])")
-                cmd = await smart_prompt_input("❯ ", prose_mode=is_prose)
+                try:
+                    cmd = await smart_prompt_input("❯ ", prose_mode=is_prose)
+                except (KeyboardInterrupt, EOFError):
+                    now_ts = time.monotonic()
+                    if now_ts - getattr(run_cli, "_last_sigint", 0.0) < 2.0:
+                        if session.data["turns"]:
+                            generate_handoff_doc(active_repo, active_role_key, active_model_key, copy_to_clipboard=False)
+                        console.print("\n[dim]Gracefully closed CORA-Agentic.[/dim]")
+                        return
+                    run_cli._last_sigint = now_ts
+                    console.print("[dim]Press Ctrl+C again within 2s to exit, or type /exit.[/dim]")
+                    continue
 
                 if not cmd:
                     continue
@@ -333,10 +390,10 @@ async def run_cli():
                         t.add_row(str(clone_idx), "[dim]Clone a remote Git repository locally...[/dim]", "[dim]Optional[/dim]")
                         console.print(t)
                         console.print("[dim]Enter a # key above, or paste ANY manual local folder path.[/dim]")
-                        sel = Prompt.ask("Select # or local path", default="0").strip()
+                        sel = menu_ask("Select # or local path", default="0")
 
                     if sel.lower() == "clone" or (not inline_arg and sel == str(len(repos) + 1)):
-                        repo_url = Prompt.ask("Git repository URL to clone").strip()
+                        repo_url = menu_ask("Git repository URL to clone")
                         dest_dir = os.path.abspath(os.path.expanduser(Prompt.ask("Clone into local path", default=f"~/{os.path.basename(repo_url).removesuffix('.git')}")))
                         subprocess.run(["git", "clone", repo_url, dest_dir], check=True)
                         active_repo = dest_dir
@@ -399,7 +456,7 @@ async def run_cli():
                         console.print(t)
                         sel = Prompt.ask("Select # or branch name", default="1").strip()
                         if sel == str(new_idx):
-                            b_arg = "new:" + Prompt.ask("New branch name").strip()
+                            b_arg = "new:" + menu_ask("New branch name")
                         else:
                             picked = resolve_indexed_choice(sel, branches)
                             b_arg = picked if picked else sel
@@ -593,17 +650,23 @@ async def run_cli():
                     console.print(f"[bold green]✓ Saved {out_file} and copied AI handoff context to clipboard![/bold green]")
                     continue
 
-                if cmd.lower() == "/draft":
-                    console.print("[bold cyan]Paste your multi-line draft/message below. Type END on a new line when finished:[/bold cyan]")
+                if parsed_cmd == "/draft":
+                    console.print("[bold cyan]Multi-line Draft Mode: Paste or type freely. Enter [white]/end[/white] (or [white]END[/white]) to submit, or [white]/cancel[/white] to abort:[/bold cyan]")
                     lines = []
-                    while True:
-                        line = input()
-                        if line.strip() == "END":
-                            break
-                        lines.append(line)
+                    try:
+                        while True:
+                            line = input()
+                            if line.strip() in ("/end", "END"):
+                                break
+                            if line.strip() == "/cancel":
+                                raise NavBack()
+                            lines.append(line)
+                    except (KeyboardInterrupt, EOFError):
+                        raise NavBack()
                     cmd = "\n".join(lines).strip()
                     if not cmd:
                         continue
+                    parsed_cmd, parsed_arg = None, cmd
 
                 if cmd.lower() == "audit":
                     out = await stream_response(bot, build_audit_prompt(active_repo, branch, profile["name"]), "AUDIT", active_repo, branch, model_info["display_name"], profile["name"], [])
@@ -636,7 +699,10 @@ async def run_cli():
                     handle_git_workflow(active_repo, ask_first=True)
 
 def main():
-    asyncio.run(run_cli())
+    try:
+        asyncio.run(run_cli())
+    except KeyboardInterrupt:
+        console.print("\n[dim]CORA-Agentic terminated cleanly.[/dim]")
 
 if __name__ == "__main__":
     main()
