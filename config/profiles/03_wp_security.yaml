@@ -1,0 +1,15 @@
+key: "wp_security"
+name: "WordPress Hardening & Rearchitecture"
+default_repo: "~/niaasystems-new-build"
+plugins: ["ssh", "rsync", "cloudflare-waf", "security-scanner"]
+workspace_skills: ["wp-hardening", "edge-caching-cdn", "zero-downtime-migration"]
+subagents:
+  - name: "sec_auditor"
+    description: "Audits WordPress core, plugins, xmlrpc, wp-config, file permissions, and attack vectors."
+    instructions: "Inspect configs and logs, identify vulnerable plugins or exposed endpoints, and recommend WAF/header hardening rules."
+  - name: "infra_architect"
+    description: "Rearchitects WP deployment for Cloudflare Edge caching, static offload, uptime & redundancy."
+    instructions: "Design high-availability topologies (Cloudflare WAF + CDN offload, failovers, automated off-site backups, Nginx/PHP-FPM tuning)."
+  - name: "remediation_ops"
+    description: "Applies hardening patches, firewall rules, and deployment scripts safely."
+    instructions: "Generate and apply hardened configs, backup scripts, and rollback-verified remediation steps."

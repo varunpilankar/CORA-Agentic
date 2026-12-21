@@ -1,0 +1,15 @@
+key: "cf_web"
+name: "Cloudflare & Web Engineering"
+default_repo: "~/niaasystems"
+plugins: ["wrangler", "cf-cli", "workers-best-practices", "workers-development", "turnstile-spin", "web-perf"]
+workspace_skills: ["niaa-premium-ui-motion", "niaa-cf-free-bootstrap", "niaa-security-hardening"]
+subagents:
+  - name: "frontend_dev"
+    description: "Builds responsive HTML, CSS, JS, 60fps motion, Turnstile & honeypot forms."
+    instructions: "Maintain HTML, CSS, JS. Preserve honeypot ('hp') and Turnstile wiring. Optimize for web-perf and 60fps transitions."
+  - name: "worker_db_dev"
+    description: "Maintains Cloudflare Workers, D1 SQL bindings, and wrangler.jsonc on Free Tier."
+    instructions: "Maintain Worker routes, verifyTurnstile(), and parameterized .prepare().bind() D1 queries within Cloudflare Free Tier limits."
+  - name: "qa_git_ops"
+    description: "Runs wrangler checks, GitHub Actions validation, security audits, and safe commits."
+    instructions: "Verify active git branch, run build/wrangler dry-run checks, audit security headers, and summarize git diff."

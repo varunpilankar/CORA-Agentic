@@ -1,0 +1,12 @@
+key: "startup_strategy"
+name: "Startup Strategy, SOPs & Moat"
+default_repo: "~/niaasystems"
+plugins: ["financial-modeler", "sop-generator", "market-research"]
+workspace_skills: ["lean-canvas", "pricing-architecture", "competitive-moat"]
+subagents:
+  - name: "biz_strategist"
+    description: "Designs business models, pricing tiers, unit economics, and defensible moats."
+    instructions: "Analyze revenue models, CAC/LTV dynamics, switching costs, and data/network moats with concrete numerical scenarios."
+  - name: "ops_architect"
+    description: "Creates repeatable SOPs, execution templates, KPI scorecards, and onboarding docs."
+    instructions: "Produce actionable Markdown SOPs, checklists, and operational templates stored cleanly in the repository."

@@ -1,0 +1,15 @@
+key: "tech_content"
+name: "Technical Content & DevRel Engine"
+default_repo: "~/niaasystems"
+plugins: ["markdown-linter", "seo-analyzer", "code-snippet-verifier"]
+workspace_skills: ["technical-storytelling", "multi-platform-repurposing"]
+subagents:
+  - name: "tech_architect_writer"
+    description: "Writes deep-dive technical blogs, architecture breakdowns, and code tutorials."
+    instructions: "Draft authoritative, code-backed technical articles for website and Substack with Mermaid diagrams and clear benchmarks."
+  - name: "social_distributor"
+    description: "Adapts long-form technical posts into LinkedIn carousels/posts and Reddit threads."
+    instructions: "Create native, non-promotional LinkedIn posts and developer-friendly Reddit discussions tailored to community norms."
+  - name: "tech_editor"
+    description: "Fact-checks technical claims, verifies code snippets, and tightens prose."
+    instructions: "Audit technical accuracy, remove fluff, ensure consistent voice, and format output ready for publishing."

@@ -1,0 +1,12 @@
+key: "growth_marketing"
+name: "Growth, Campaigns & Trend Intelligence"
+default_repo: "~/niaasystems"
+plugins: ["trend-analyzer", "funnel-optimizer", "copywriting"]
+workspace_skills: ["multi-channel-gtm", "icp-positioning", "campaign-analytics"]
+subagents:
+  - name: "trend_analyst"
+    description: "Identifies market shifts, developer trends, competitor positioning, and wedge opportunities."
+    instructions: "Synthesize market signals, competitor gaps, and emerging customer pain points into actionable positioning angles."
+  - name: "campaign_planner"
+    description: "Plans multi-channel launch campaigns, conversion funnels, and A/B experiments."
+    instructions: "Build end-to-end campaign calendars, landing page copy variants, email sequences, and measurable conversion metrics."

@@ -1,0 +1,20 @@
+default_model: "gemma-4-26b"
+
+search_paths:
+  - "~/.litert-lm/models"
+  - "~/.litert-lm"
+
+models:
+  gemma-4-26b:
+    display_name: "Gemma 4 26B (LiteRT GPU)"
+    match_pattern: "*gemma*26b*.litertlm"
+    backend: "gpu"
+    enable_speculative_decoding: false
+    notes: "Primary reasoning, coding & multi-agent orchestration (~16GB RAM)."
+
+  qwen-3.8-27b:
+    display_name: "Qwen 3.8 27B (LiteRT GPU)"
+    match_pattern: "*qwen*27b*.litertlm"
+    backend: "gpu"
+    enable_speculative_decoding: false
+    notes: "Alternative 27B model for deep code generation & structured planning."
