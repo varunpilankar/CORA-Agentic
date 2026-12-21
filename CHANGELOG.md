@@ -6,6 +6,15 @@ This project adheres to [Semantic Versioning](https://semver.org):
 - **MINOR (`0.X.0`)**: New role profiles, slash commands, model integrations, or UX enhancements.
 - **PATCH (`0.0.X`)**: Bug fixes, test coverage, performance tweaks, and documentation syncs.
 
+## [0.4.0] - 2026-12-22
+### Changed
+- Added new CLI commands for handoff, release, and status, along with real-time execution telemetry.
+- `58dbe78` fix(handoff): resolve circular import and versioning issues
+- `580c0e8` release: v0.3.2
+- `c0b53ec` release: v0.3.1
+- `3fc8189` release: v0.3.0
+- `ce32e30` release: v0.2.1
+
 ## [0.3.2] - 2026-12-22
 ### Changed
 - Updated ci.yml, HANDOFF.md, auditor.py, cli.py

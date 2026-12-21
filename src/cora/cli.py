@@ -1,3 +1,4 @@
+import datetime
 import sys
 from cora import __version__
 import asyncio
@@ -79,13 +80,18 @@ def parse_exact_command(raw: str) -> tuple[str | None, str]:
         return head, arg
     return None, stripped
 
-def menu_ask(prompt_text: str, default: str = "") -> str:
-    """Collision-safe sub-menu prompt supporting /back, /exit, cross-menu jumps, and Ctrl+C."""
-    label = f"{prompt_text} [dim](/back, /exit)[/dim]"
+_MENU_COMPLETER = WordCompleter(["/back", "/exit", "/help", "/role", "/project", "/model", "/git", "/branch", "/session", "/undo"], ignore_case=True, WORD=True)
+
+async def menu_ask(prompt_text: str, default: str = "") -> str:
+    """Collision-safe async sub-menu prompt with live /back & /exit autocomplete."""
+    def_hint = f" [default: {default}]" if default != "" else ""
+    label = HTML(f"<b><ansibrightcyan>{prompt_text}</ansibrightcyan></b><ansibrightwhite>{def_hint}</ansibrightwhite> <ansiyellow>(/back, /exit)</ansiyellow>: ")
     try:
-        ans = Prompt.ask(label, default=default).strip() if default != "" else Prompt.ask(label).strip()
+        ans = (await _pt_session.prompt_async(label, completer=_MENU_COMPLETER, complete_while_typing=True, style=_PT_STYLE)).strip()
     except (KeyboardInterrupt, EOFError):
         raise NavBack()
+    if not ans and default != "":
+        ans = default
     cmd, _ = parse_exact_command(ans)
     if cmd == "/back":
         raise NavBack()
@@ -96,7 +102,7 @@ def menu_ask(prompt_text: str, default: str = "") -> str:
     return ans
 
 CMD_META = {"/project": "Switch workspace", "/git": "Commit & push", "/branch": "Switch branch", "/role": "Switch role", "/model": "Switch/install model", "/draft": "Multi-line draft", "/session": "Switch session", "/logs": "View transcript", "/undo": "Rollback files", "/handoff": "Save HANDOFF.md", "/release": "Bump SemVer", "/cleanup": "Prune stale configs", "/reload": "Reload Python & configs", "/new-profile": "Create YAML role", "/help": "Command guide", "/status": "Workspace & hardware info", "/back": "Cancel menu", "/exit": "Quit CORA", "audit": "Read-only audit", "review": "Pre-commit review"}
-_completer = WordCompleter(list(CMD_META.keys()), meta_dict=CMD_META, ignore_case=True, sentence=True)
+_completer = WordCompleter(list(CMD_META.keys()), meta_dict=CMD_META, ignore_case=True, WORD=True)
 
 def show_help_table():
     tbl = Table(title="CORA Command Guide", box=box.SIMPLE_HEAVY)
@@ -109,72 +115,56 @@ def show_help_table():
     console.print(tbl)
 
 def render_hud_dashboard(repo_path: str, git_info: dict, session: SessionManager, profile: dict, role_key: str, sub_names: list[str], model_info: dict, model_key: str, hw: dict):
-    """Renders a cohesive 3-card semantic Mission Control dashboard with prominent color hierarchy."""
+    """Renders a high-contrast, non-clipped 3-column Mission Control HUD optimized for dark terminals."""
     snaps = list_checkpoints(repo_path)
-    snap_badge = (
-        f"[bold black on bright_green] ✓ {len(snaps)} BACKUP(S) [/bold black on bright_green] [bright_green]#{snaps[0]['timestamp'][-6:]}[/bright_green]"
+    snap_txt = (
+        f"[bold bright_green]✓ {len(snaps)} backup(s)[/bold bright_green] [bright_white](#{snaps[0]['timestamp'][-6:]})[/bright_white]"
         if snaps
-        else "[bold black on bright_yellow] ● ARMED [/bold black on bright_yellow] [dim](auto-backup)[/dim]"
+        else "[bold bright_yellow]● Armed[/bold bright_yellow] [bright_white](auto-backup)[/bright_white]"
     )
     all_skills = profile.get("plugins", []) + profile.get("workspace_skills", [])
-    skills_str = " • ".join(f"[bright_cyan]{s}[/bright_cyan]" for s in all_skills[:3])
-    if len(all_skills) > 3:
-        skills_str += f" [dim]+{len(all_skills)-3}[/dim]"
-    agent_pills = " ".join(f"[bold black on bright_yellow] {s} [/bold black on bright_yellow]" for s in sub_names)
+    skills_str = ", ".join(all_skills[:2]) + (f" [bright_yellow]+{len(all_skills)-2}[/bright_yellow]" if len(all_skills) > 2 else "")
+    agent_str = " ".join(f"[bold black on bright_yellow] {s} [/bold black on bright_yellow]" for s in sub_names)
+    out_fmt = profile.get("output_mode", "table").upper()
+    mode_badge = "[bold black on bright_magenta] PROSE [/bold black on bright_magenta]" if out_fmt == "PROSE" else "[bold black on bright_green] WRITE+VAULT [/bold black on bright_green]"
 
-    cards = Table.grid(expand=True, padding=(0, 1))
-    cards.add_column(ratio=1)
-    cards.add_column(ratio=1)
-    cards.add_column(ratio=1)
+    grid = Table(box=box.SIMPLE, show_header=True, header_style="bold bright_white", expand=True, padding=(0, 1), collapse_padding=True)
+    grid.add_column("[bold bright_cyan]◈ WORKSPACE & VAULT[/bold bright_cyan]", ratio=10)
+    grid.add_column("[bold bright_magenta]◈ ACTIVE ROLE & TEAM[/bold bright_magenta]", ratio=13)
+    grid.add_column("[bold bright_green]◈ ENGINE & SKILLS[/bold bright_green]", ratio=11)
 
-    card_ws = Panel(
-        Text.from_markup(
-            f"[dim]Project:[/dim]  [bold bright_white]{os.path.basename(repo_path)}[/bold bright_white]\n"
-            f"[dim]Git:[/dim]      {git_info['badge']}  [dim]Turns:[/dim] [bold bright_cyan]{len(session.data['turns'])}[/bold bright_cyan]\n"
-            f"[dim]Vault:[/dim]    {snap_badge}"
-        ),
-        title="[bold bright_cyan]◈ WORKSPACE & VAULT[/bold bright_cyan]",
-        border_style="cyan",
-        padding=(0, 1),
+    grid.add_row(
+        f"[bright_white]Project:[/bright_white] [bold bright_cyan]{os.path.basename(repo_path)}[/bold bright_cyan]",
+        f"[bright_white]Role:[/bright_white]    [bold bright_magenta]{role_key}[/bold bright_magenta] [bright_white]({profile['name'][:26]})[/bright_white]",
+        f"[bright_white]Model:[/bright_white]   [bold bright_cyan]{model_info['display_name'][:28]}[/bold bright_cyan]",
     )
-
-    card_role = Panel(
-        Text.from_markup(
-            f"[dim]Profile:[/dim]  [bold bright_magenta]{profile['name']}[/bold bright_magenta] [dim]({role_key})[/dim]\n"
-            f"[dim]Agents:[/dim]   {agent_pills}\n"
-            f"[dim]Mode:[/dim]     [bold bright_white]{profile.get('output_mode', 'table').upper()}[/bold bright_white]"
-        ),
-        title="[bold bright_magenta]◈ ACTIVE ROLE & TEAM[/bold bright_magenta]",
-        border_style="magenta",
-        padding=(0, 1),
+    grid.add_row(
+        f"[bright_white]Git:[/bright_white]     {git_info['badge']}",
+        f"[bright_white]Agents:[/bright_white]  {agent_str}",
+        f"[bright_white]Compute:[/bright_white] [bold bright_green]{hw['chip']} • {hw['ram_gb']}GB {hw['backend'].upper()}[/bold bright_green]",
     )
-
-    card_eng = Panel(
-        Text.from_markup(
-            f"[dim]Model:[/dim]    [bold bright_blue]{model_info['display_name']}[/bold bright_blue]\n"
-            f"[dim]Compute:[/dim]  [bold bright_green]{hw['chip']} ({hw['ram_gb']}GB {hw['backend'].upper()})[/bold bright_green]\n"
-            f"[dim]Skills:[/dim]   {skills_str or '[dim]default[/dim]'}"
-        ),
-        title="[bold bright_green]◈ ENGINE & SKILLS[/bold bright_green]",
-        border_style="green",
-        padding=(0, 1),
+    grid.add_row(
+        f"[bright_white]Vault:[/bright_white]   {snap_txt}  [bright_white]Turns:[/bright_white] [bold bright_cyan]{len(session.data['turns'])}[/bold bright_cyan]",
+        f"[bright_white]Safety:[/bright_white]  {mode_badge} [bright_white](audit=READ-ONLY)[/bright_white]",
+        f"[bright_white]Skills:[/bright_white]  [bright_cyan]{skills_str or 'default'}[/bright_cyan]",
     )
-
-    cards.add_row(card_ws, card_role, card_eng)
 
     console.print(
         Panel(
-            cards,
-            title=f"[bold white on blue] CORA-Agentic v{__version__} [/bold white on blue] [bold bright_cyan]• MISSION CONTROL[/bold bright_cyan]",
-            subtitle="[bold bright_cyan]/[/bold bright_cyan][dim] autocomplete • [/dim][bold bright_yellow]/help[/bold bright_yellow][dim] • [/dim][bold bright_magenta]/role[/bold bright_magenta][dim] • [/dim][bold bright_cyan]/project[/bold bright_cyan][dim] • [/dim][bold bright_green]/git[/bold bright_green][dim] • [/dim][bold bright_blue]/release[/bold bright_blue][dim] • [/dim][bold red]/exit[/bold red]",
-            border_style="bright_blue",
+            grid,
+            title=f"[bold black on bright_cyan] CORA-Agentic v{__version__} [/bold black on bright_cyan] [bold bright_white]• MISSION CONTROL[/bold bright_white]",
+            subtitle="[bold bright_cyan]/[/bold bright_cyan][bright_white] autocomplete • [/bright_white][bold bright_yellow]/help[/bold bright_yellow][bright_white] • [/bright_white][bold bright_magenta]/role[/bold bright_magenta][bright_white] • [/bright_white][bold bright_cyan]/project[/bold bright_cyan][bright_white] • [/bright_white][bold bright_green]/git[/bold bright_green][bright_white] • [/bright_white][bold bright_yellow]/release[/bold bright_yellow][bright_white] • [/bright_white][bold bright_red]/exit[/bold bright_red]",
+            border_style="bright_cyan",
             padding=(0, 1),
         )
     )
 
 _PT_STYLE = Style.from_dict({
-    "bottom-toolbar": "bg:#0f172a #e2e8f0",
-    "prompt": "ansibrightcyan bold",
+    "bottom-toolbar": "bg:#1e293b #f8fafc",
+    "completion-menu.completion": "bg:#1e293b #f8fafc",
+    "completion-menu.completion.current": "bg:#38bdf8 #0f172a bold",
+    "completion-menu.meta.completion": "bg:#0f172a #cbd5e1",
+    "completion-menu.meta.completion.current": "bg:#0284c7 #ffffff bold",
 })
 
 async def smart_prompt_input(prompt_label: str, prose_mode: bool = False, toolbar_html: str = "") -> str:
@@ -246,7 +236,7 @@ async def handle_git_workflow(repo_path: str, ask_first: bool = False, bot=None)
     t.add_row("4", "Skip / Cancel")
     console.print(t)
 
-    choice = menu_ask("Select # (1-4)", default="4")
+    choice = await menu_ask("Select # (1-4)", default="4")
     if choice not in ("1", "2", "3"):
         return
 
@@ -254,10 +244,10 @@ async def handle_git_workflow(repo_path: str, ask_first: bool = False, bot=None)
     if bot is not None:
         with console.status("[bold cyan]✨ Drafting commit message from git diff...[/bold cyan]", spinner="dots"):
             suggested_msg = await suggest_commit_message(bot, repo_path)
-    commit_msg = menu_ask("Commit message", default=suggested_msg)
+    commit_msg = await menu_ask("Commit message", default=suggested_msg)
 
     if choice == "2":
-        new_branch = menu_ask("New branch name")
+        new_branch = await menu_ask("New branch name")
         if new_branch:
             subprocess.run(["git", "checkout", "-b", new_branch], cwd=repo_path, check=True)
             info = get_git_status_info(repo_path)
@@ -268,8 +258,8 @@ async def handle_git_workflow(repo_path: str, ask_first: bool = False, bot=None)
     if choice == "3" or not info["has_remote"]:
         if choice != "3":
             console.print("[yellow]No remote 'origin' is configured for this repo.[/yellow]")
-        repo_slug = menu_ask("New GitHub repository name", default=proj_name)
-        vis = menu_ask("Visibility [1=Private, 2=Public]", default="1")
+        repo_slug = await menu_ask("New GitHub repository name", default=proj_name)
+        vis = await menu_ask("Visibility [1=Private, 2=Public]", default="1")
         visibility = "private" if vis == "1" else "public"
         subprocess.run(
             ["gh", "repo", "create", repo_slug, f"--{visibility}", "--source=.", "--remote=origin", "--push"],
@@ -312,18 +302,40 @@ def render_panel(
     text: str,
     done: bool,
     elapsed: float,
+    started_at: str = "",
+    finished_at: str = "",
+    exec_mode: str = "WRITE + VAULT",
+    in_tokens: int = 0,
 ) -> Panel:
     snaps = list_checkpoints(repo)
     latest_snap = f"#{snaps[0]['timestamp'][-6:]}" if snaps else "armed"
     git_now = get_git_status_info(repo)
-    words = len(text.split())
+    out_tokens = max(1, len(text) // 4) if text.strip() else 0
+    total_tokens = in_tokens + out_tokens
+    tok_per_sec = (out_tokens / elapsed) if (elapsed > 0.15 and out_tokens > 0) else 0.0
+
+    mode_badge = (
+        "[bold black on bright_cyan] 🔒 READ-ONLY [/bold black on bright_cyan]"
+        if "READ" in exec_mode
+        else (
+            "[bold black on bright_magenta] ✎ PROSE DRAFT [/bold black on bright_magenta]"
+            if "PROSE" in exec_mode
+            else "[bold black on bright_yellow] ✍ WRITE + VAULT [/bold black on bright_yellow]"
+        )
+    )
 
     if done:
         out_block = Markdown(text) if text.strip() else Text.from_markup("[dim]No text output returned.[/dim]")
-        footer = f"[dim]✓ {task_id} • {role_name} • {tool_count} tool(s) • {words} words • Vault {latest_snap} ({len(snaps)} total) • {elapsed:.1f}s[/dim]"
+        time_span = f"{started_at} → {finished_at}" if started_at and finished_at else f"{elapsed:.1f}s"
+        footer = (
+            f"[bold bright_green]✓ {task_id}[/bold bright_green] • [bold]{exec_mode}[/bold] • "
+            f"[dim]{time_span} ({elapsed:.1f}s)[/dim] • "
+            f"[bright_cyan]~{in_tokens} in + ~{out_tokens} out = ~{total_tokens} tok[/bright_cyan] ([bright_green]{tok_per_sec:.1f} tok/s[/bright_green]) • "
+            f"[bright_yellow]{tool_count} tool(s)[/bright_yellow] • [dim]Vault {latest_snap}[/dim]"
+        )
         return Panel(
             out_block,
-            title=f"[bold green]✓ {task_id} • {os.path.basename(repo)} ({branch}) • {role_name}[/bold green]",
+            title=f"[bold bright_green]✓ {task_id} • {os.path.basename(repo)} ({git_now['badge']}) • {role_name}[/bold bright_green] [dim][{finished_at}][/dim]",
             subtitle=footer,
             border_style="green",
             padding=(1, 2),
@@ -339,11 +351,11 @@ def render_panel(
     ]
     roster_line = "  ".join(pills) if pills else f"[cyan]{role_name}[/cyan]"
 
-    trace_lines = [f"[bold]Roster:[/bold] {roster_line}", ""]
-    trace_lines.extend(log[-5:] if log else ["[dim]• Dispatching task to local orchestrator...[/dim]"])
+    trace_lines = [f"[bold]Roster:[/bold] {roster_line}   [bold]Mode:[/bold] {mode_badge}", ""]
+    trace_lines.extend(log[-5:] if log else ["[dim]• Dispatching task & monitoring tool calls...[/dim]"])
     trace_panel = Panel(
         Text.from_markup("\n".join(trace_lines)),
-        title="[bold cyan]⚡ Live Agent & Tool Pipeline[/bold cyan]",
+        title="[bold bright_cyan]⚡ Live Agent & Tool Pipeline[/bold bright_cyan]",
         border_style="cyan",
         padding=(0, 1),
     )
@@ -351,20 +363,21 @@ def render_panel(
     telemetry_panel = Panel(
         Text.from_markup(
             f"[bold]Workspace:[/bold] {os.path.basename(repo)} ({git_now['badge']})\n"
-            f"[bold]Snapshot:[/bold] [green]{latest_snap}[/green]  |  [bold]Tools:[/bold] [yellow]{tool_count}[/yellow]\n"
-            f"[bold]Streamed:[/bold] {words} words  |  [bold]Time:[/bold] {elapsed:.1f}s"
+            f"[bold]Vault:[/bold]     [bright_green]{latest_snap}[/bright_green]  |  [bold]Tools:[/bold] [bold bright_yellow]{tool_count}[/bold bright_yellow]\n"
+            f"[bold]Tokens:[/bold]    [bright_cyan]~{in_tokens} in / ~{out_tokens} out[/bright_cyan] ([bold bright_green]{tok_per_sec:.1f} tok/s[/bold bright_green])\n"
+            f"[bold]Started:[/bold]   [dim]{started_at}[/dim]  |  [bold]Elapsed:[/bold] {elapsed:.1f}s"
         ),
-        title="[bold magenta]🛡 Live Telemetry & Vault[/bold magenta]",
+        title="[bold bright_magenta]🛡 Live Telemetry & Vault[/bold bright_magenta]",
         border_style="magenta",
         padding=(0, 1),
     )
     top_split.add_row(trace_panel, telemetry_panel)
 
-    spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(elapsed * 4) % 10]
-    out_block = Markdown(text) if text.strip() else Text.from_markup(f"[bold yellow]{spin} {model_name} ({role_name}) thinking... ({elapsed:.1f}s)[/bold yellow]")
+    spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(elapsed * 8) % 10]
+    out_block = Markdown(text) if text.strip() else Text.from_markup(f"[bold bright_yellow]{spin} {model_name} ({role_name}) working in {exec_mode} mode... ({elapsed:.1f}s)[/bold bright_yellow]")
     return Panel(
         Group(top_split, out_block),
-        title=f"[bold yellow]{spin} {task_id} • {role_name} • {model_name} — LIVE ({elapsed:.1f}s)[/bold yellow]",
+        title=f"[bold bright_yellow]{spin} {task_id} • {role_name} • {exec_mode} • Started {started_at} — LIVE ({elapsed:.1f}s)[/bold bright_yellow]",
         border_style="yellow",
         padding=(0, 1),
     )
@@ -379,26 +392,29 @@ async def stream_response(
     role_name: str,
     log: list[str],
     sub_names: list[str] | None = None,
+    exec_mode: str = "WRITE + VAULT",
 ) -> str:
     global active_live
     subs = sub_names or []
     active_sub = subs[0] if subs else ""
     tool_count = 0
     full_text = ""
+    in_tokens = max(1, len(prompt) // 4)
     start = time.monotonic()
+    started_at = datetime.datetime.now().strftime("%H:%M:%S")
     stop_hb = asyncio.Event()
 
     with Live(
-        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, "", False, 0.0),
+        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens),
         console=console,
-        refresh_per_second=8,
+        refresh_per_second=10,
     ) as live:
         active_live = live
 
         async def heartbeat():
             while not stop_hb.is_set():
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, time.monotonic() - start))
-                await asyncio.sleep(0.5)
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens))
+                await asyncio.sleep(0.12)
 
         hb = asyncio.create_task(heartbeat())
         try:
@@ -411,26 +427,32 @@ async def stream_response(
                         if s in item:
                             active_sub = s
                 else:
+                    cls_name = type(item).__name__
                     delta = getattr(item, "text", None) or getattr(item, "delta", None)
-                    if isinstance(delta, str) and delta:
+                    if isinstance(delta, str) and delta and cls_name not in ("ToolCall", "ToolResult"):
                         full_text += delta
                         for s in subs:
                             if s in delta:
                                 active_sub = s
                     else:
                         data = getattr(item, "data", item)
-                        tname = getattr(data, "tool_name", None) or getattr(item, "tool_name", None)
+                        tname = (
+                            getattr(data, "tool_name", None)
+                            or getattr(item, "tool_name", None)
+                            or (getattr(item, "name", None) if "Tool" in cls_name else None)
+                        )
                         if tname:
                             tool_count += 1
-                            args = getattr(data, "args", None) or getattr(item, "args", {}) or {}
+                            args = getattr(data, "args", None) or getattr(item, "args", None) or getattr(item, "arguments", {}) or {}
                             for s in subs:
                                 if s in str(args) or s in str(tname):
                                     active_sub = s
                             log_event(repo, "TOOL_CALL", {"tool": tname, "args": str(args)[:200]})
-                            line = f"[bold yellow]⚡ {tname}[/bold yellow] → [cyan]{str(args)[:60]}[/cyan]"
+                            t_stamp = datetime.datetime.now().strftime("%H:%M:%S")
+                            line = f"[dim][{t_stamp}][/dim] [bold bright_yellow]⚡ {tname}[/bold bright_yellow] → [bright_cyan]{str(args)[:55]}[/bright_cyan]"
                             if not log or log[-1] != line:
                                 log.append(line)
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, elapsed))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens))
         except (KeyboardInterrupt, asyncio.CancelledError):
             full_text += "\n\n*[Interrupted]*"
         except Exception as err:
@@ -439,7 +461,9 @@ async def stream_response(
             stop_hb.set()
             await hb
             active_live = None
-        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, True, time.monotonic() - start))
+        total_elapsed = time.monotonic() - start
+        finished_at = datetime.datetime.now().strftime("%H:%M:%S")
+        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens))
     return full_text
 
 async def run_cli():
@@ -525,12 +549,13 @@ async def run_cli():
 
                 try:
                     tb_html = (
-                        f" <b><ansibrightcyan>{proj}</ansibrightcyan></b> (<ansibrightgreen>{branch}</ansibrightgreen>) "
+                        f" <b><ansibrightcyan>{proj}</ansibrightcyan></b> (<ansibrightyellow>{branch} *{git_info.get('dirty_count', 0)}</ansibrightyellow>) " if dirty else f" <b><ansibrightcyan>{proj}</ansibrightcyan></b> (<ansibrightgreen>{branch} ✓</ansibrightgreen>) "
                         f"| Role: <b><ansibrightmagenta>{active_role_key}</ansibrightmagenta></b> "
-                        f"| Model: <b><ansibrightblue>{active_model_key}</ansibrightblue></b> "
+                        f"| Model: <b><ansibrightcyan>{active_model_key}</ansibrightcyan></b> "
                         f"| <ansibrightyellow>/help</ansibrightyellow> • /role • /project • /release • /exit "
                     )
-                    p_html = f"\n<b><ansibrightcyan>{proj}</ansibrightcyan></b> [<ansibrightmagenta>{active_role_key}</ansibrightmagenta>] <b><ansibrightgreen>❯</ansibrightgreen></b> "
+                    now_hms = datetime.datetime.now().strftime("%H:%M:%S")
+                    p_html = f"\n<ansibrightwhite>[{now_hms}]</ansibrightwhite> <b><ansibrightcyan>{proj}</ansibrightcyan></b> [<ansibrightmagenta>{active_role_key}</ansibrightmagenta>] <b><ansibrightgreen>❯</ansibrightgreen></b> "
                     raw_cmd = await smart_prompt_input(p_html, prose_mode=is_prose, toolbar_html=tb_html)
                 except (KeyboardInterrupt, EOFError):
                     now_ts = time.monotonic()
@@ -601,11 +626,11 @@ async def run_cli():
                                 t.add_row(str(clone_idx), "[dim]Clone a remote Git repository locally...[/dim]", "[dim]Optional[/dim]")
                                 console.print(t)
                                 console.print("[dim]Enter #, paste ANY local path (/Users/...), or type /back to return.[/dim]")
-                                sel = menu_ask("Select # or local path", default="0")
+                                sel = await menu_ask("Select # or local path", default="0")
 
                             if sel.lower() == "clone" or (not parsed_arg and sel == str(len(repos) + 1)):
-                                repo_url = menu_ask("Git repository URL to clone")
-                                dest_dir = os.path.abspath(os.path.expanduser(menu_ask("Clone into local path", default=f"~/{os.path.basename(repo_url).removesuffix('.git')}")))
+                                repo_url = await menu_ask("Git repository URL to clone")
+                                dest_dir = os.path.abspath(os.path.expanduser(await menu_ask("Clone into local path", default=f"~/{os.path.basename(repo_url).removesuffix('.git')}")))
                                 subprocess.run(["git", "clone", repo_url, dest_dir], check=True)
                                 active_repo = dest_dir
                             elif sel == "0":
@@ -678,9 +703,9 @@ async def run_cli():
                                 new_idx = len(branches) + 1
                                 t.add_row(str(new_idx), "[cyan]+ Create new branch...[/cyan]", "")
                                 console.print(t)
-                                sel = menu_ask("Select # or branch name", default="1")
+                                sel = await menu_ask("Select # or branch name", default="1")
                                 if sel == str(new_idx):
-                                    b_arg = "new:" + menu_ask("New branch name")
+                                    b_arg = "new:" + await menu_ask("New branch name")
                                 else:
                                     picked = resolve_indexed_choice(sel, branches)
                                     b_arg = picked if picked else sel
@@ -723,11 +748,11 @@ async def run_cli():
                                 t.add_row(str(custom_idx), "[cyan]+ Install Custom Hugging Face / URL Model...[/cyan]", "-", "-", "[cyan]Custom[/cyan]", "Add any .litertlm model")
                                 console.print(t)
 
-                                sel = menu_ask("Select #", default="1")
+                                sel = await menu_ask("Select #", default="1")
                                 if sel == str(custom_idx):
-                                    slug = menu_ask("Local model key/folder (e.g., gemma-4-custom)")
-                                    dname = menu_ask("Display Name", default=slug)
-                                    src = menu_ask("Hugging Face repo ID or direct .litertlm URL")
+                                    slug = await menu_ask("Local model key/folder (e.g., gemma-4-custom)")
+                                    dname = await menu_ask("Display Name", default=slug)
+                                    src = await menu_ask("Hugging Face repo ID or direct .litertlm URL")
                                     ok, msg = install_trusted_or_custom_model(slug, src, dname)
                                     console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
                                     if ok:
@@ -777,13 +802,13 @@ async def run_cli():
                                 t.add_row(str(custom_idx), "custom", "[cyan]+ Temporary Custom Team...[/cyan]", "Define N sub-agents on the fly")
                                 console.print(t)
 
-                                sel = menu_ask("Select #", default="1")
+                                sel = await menu_ask("Select #", default="1")
                                 if sel.lower() == "custom" or sel == str(custom_idx):
-                                    n = int(menu_ask("Number of sub-agents", default="2"))
+                                    n = int(await menu_ask("Number of sub-agents", default="2"))
                                     custom_subs = []
                                     for i in range(n):
-                                        sn = menu_ask(f"Sub-agent #{i+1} name")
-                                        sd = menu_ask(f"Sub-agent #{i+1} instructions & skills")
+                                        sn = await menu_ask(f"Sub-agent #{i+1} name")
+                                        sd = await menu_ask(f"Sub-agent #{i+1} instructions & skills")
                                         custom_subs.append(types.SubagentConfig(name=sn, description=sd, system_instructions=sd))
                                     reload_agent = True
                                     break
@@ -800,19 +825,19 @@ async def run_cli():
 
                         # 6. Create New Profile
                         if parsed_cmd == "/new-profile":
-                            pkey = menu_ask("Profile key (e.g., fundraising)").lower().replace(" ", "_")
-                            pname = menu_ask("Display Name (e.g., Fundraising & Investor Ops)")
-                            prepo = menu_ask("Default Repo Path", default=active_repo)
-                            mode_choice = menu_ask("Output style [1=Engineering Table, 2=Clean Copy-Paste Prose]", default="1")
+                            pkey = await menu_ask("Profile key (e.g., fundraising)").lower().replace(" ", "_")
+                            pname = await menu_ask("Display Name (e.g., Fundraising & Investor Ops)")
+                            prepo = await menu_ask("Default Repo Path", default=active_repo)
+                            mode_choice = await menu_ask("Output style [1=Engineering Table, 2=Clean Copy-Paste Prose]", default="1")
                             omode = "prose" if mode_choice == "2" else "table"
-                            pplug = [x.strip() for x in menu_ask("Plugins (comma-separated)", default="financial-modeler, pitch-deck").split(",") if x.strip()]
-                            pskill = [x.strip() for x in menu_ask("Workspace Skills (comma-separated)", default="investor-memo").split(",") if x.strip()]
-                            count = int(menu_ask("How many sub-agents?", default="2"))
+                            pplug = [x.strip() for x in await menu_ask("Plugins (comma-separated)", default="financial-modeler, pitch-deck").split(",") if x.strip()]
+                            pskill = [x.strip() for x in await menu_ask("Workspace Skills (comma-separated)", default="investor-memo").split(",") if x.strip()]
+                            count = int(await menu_ask("How many sub-agents?", default="2"))
                             subs_list = []
                             for i in range(count):
-                                sn = menu_ask(f"Sub-agent #{i+1} name")
-                                sd = menu_ask(f"Sub-agent #{i+1} short description")
-                                si = menu_ask(f"Sub-agent #{i+1} instructions")
+                                sn = await menu_ask(f"Sub-agent #{i+1} name")
+                                sd = await menu_ask(f"Sub-agent #{i+1} short description")
+                                si = await menu_ask(f"Sub-agent #{i+1} instructions")
                                 subs_list.append({"name": sn, "description": sd, "instructions": si})
                             saved = save_new_profile(pkey, pname, prepo, pplug, pskill, subs_list, output_mode=omode)
                             console.print(f"[bold green]✓ Saved new profile to {saved}[/bold green]")
@@ -833,7 +858,7 @@ async def run_cli():
                             for idx, s in enumerate(sessions, 1):
                                 t.add_row(str(idx), s["session_id"], str(len(s.get("turns", []))), s["updated_at"][:19])
                             console.print(t)
-                            sel = menu_ask("Select #", default="0")
+                            sel = await menu_ask("Select #", default="0")
                             if sel == "0" or sel.lower() == "new":
                                 session = SessionManager(active_repo)
                             else:
@@ -876,7 +901,7 @@ async def run_cli():
                             for idx, s in enumerate(snaps, 1):
                                 t.add_row(str(idx), s["timestamp"], s["branch"], s["reason"])
                             console.print(t)
-                            sel = menu_ask("Select # to restore", default="1")
+                            sel = await menu_ask("Select # to restore", default="1")
                             picked_snap = resolve_indexed_choice(sel, snaps, lambda x: x["timestamp"])
                             if picked_snap:
                                 ok, msg = rollback_checkpoint(active_repo, picked_snap["timestamp"])
@@ -889,40 +914,52 @@ async def run_cli():
                             console.print(f"[bold green]✓ Saved {out_file} and copied AI handoff context to clipboard![/bold green]")
                             continue
 
-                        # 11B. SemVer Release Bumper & Doc Sync (/release [patch|minor|major])
+                        # 11B. SemVer Release Bumper & Doc Sync (/release [patch|minor|major|1|2|3] [optional note])
                         if parsed_cmd == "/release":
-                            level = parsed_arg.lower() if parsed_arg.lower() in ("patch", "minor", "major") else ""
+                            arg_parts = parsed_arg.split(None, 1) if parsed_arg else []
+                            raw_lvl = arg_parts[0].lower() if arg_parts else ""
+                            inline_note = arg_parts[1].strip() if len(arg_parts) > 1 else ""
+                            lvl_map = {"1": "patch", "patch": "patch", "2": "minor", "minor": "minor", "3": "major", "major": "major"}
+                            level = lvl_map.get(raw_lvl, "")
+
                             if not level:
-                                t = Table(title=f"SemVer Release Manager (Current: v{__version__})", box=box.ROUNDED)
-                                t.add_column("#", style="cyan", width=4)
-                                t.add_column("Bump Type", style="bold white")
-                                t.add_column("When to Use", style="dim")
-                                t.add_row("1", "patch (0.0.X)", "Bug fixes, test coverage, and documentation syncs")
-                                t.add_row("2", "minor (0.X.0)", "New role profiles, slash commands, or model support")
-                                t.add_row("3", "major (X.0.0)", "Breaking CLI or YAML profile schema changes")
-                                console.print(t)
-                                pick = menu_ask("Select #", default="1")
-                                level = {"1": "patch", "2": "minor", "3": "major"}.get(pick, pick.lower())
-                            if level not in ("patch", "minor", "major"):
-                                console.print("[yellow]Invalid bump level. Use patch, minor, or major.[/yellow]")
+                                t_rel = Table(title=f"SemVer Release Manager (Current: v{__version__})", box=box.ROUNDED)
+                                t_rel.add_column("#", style="cyan", width=4)
+                                t_rel.add_column("Bump Type", style="bold white")
+                                t_rel.add_column("When to Use", style="dim")
+                                t_rel.add_row("1", "patch (0.0.X)", "Bug fixes, test coverage, and documentation syncs")
+                                t_rel.add_row("2", "minor (0.X.0)", "New role profiles, slash commands, or model support")
+                                t_rel.add_row("3", "major (X.0.0)", "Breaking CLI or YAML profile schema changes")
+                                console.print(t_rel)
+                                pick = await menu_ask("Select # or type (patch/minor/major)", default="1").lower()
+                                level = lvl_map.get(pick, "")
+
+                            if not level:
+                                console.print("[yellow]Invalid bump level. Use 1/patch, 2/minor, or 3/major.[/yellow]")
                                 continue
-                            auto_note = ""
-                            with console.status("[bold cyan]✨ Drafting release summary from recent changes...[/bold cyan]", spinner="dots"):
-                                auto_note = await suggest_release_note(bot, str(ROOT_DIR), session.data.get("turns", []))
-                            note = menu_ask("Release summary note", default=auto_note)
+
+                            if inline_note:
+                                note = inline_note
+                            else:
+                                auto_note = ""
+                                with console.status("[bold cyan]✨ Drafting release summary from recent changes...[/bold cyan]", spinner="dots"):
+                                    auto_note = await suggest_release_note(bot, str(ROOT_DIR), session.data.get("turns", []))
+                                note = await menu_ask("Release summary note", default=auto_note)
+
                             new_ver, files = bump_semver_release(level=level, summary_note=note)
                             console.print(
                                 Panel(
-                                    f"[bold green]✓ Bumped CORA-Agentic to v{new_ver}[/bold green]\n"
+                                    f"[bold bright_green]✓ Bumped CORA-Agentic to v{new_ver}[/bold bright_green]\n"
+                                    f"[bold]Summary:[/bold] {note}\n"
                                     f"[dim]Synced files: {', '.join(files)}[/dim]",
-                                    title="[bold cyan]SemVer Release Synced[/bold cyan]",
+                                    title="[bold bright_cyan]SemVer Release Synced[/bold bright_cyan]",
                                     border_style="green",
                                 )
                             )
                             if Confirm.ask(f"Commit, tag [bold]v{new_ver}[/bold], and push to origin/main now?", default=True):
                                 subprocess.run(["git", "add", "."], cwd=str(ROOT_DIR), check=True)
-                                subprocess.run(["git", "commit", "-m", f"release: v{new_ver}"], cwd=str(ROOT_DIR))
-                                subprocess.run(["git", "tag", "-a", f"v{new_ver}", "-m", f"Release v{new_ver} by NIAA SYSTEMS"], cwd=str(ROOT_DIR))
+                                subprocess.run(["git", "commit", "-m", f"release: v{new_ver} - {note[:72]}"], cwd=str(ROOT_DIR))
+                                subprocess.run(["git", "tag", "-a", f"v{new_ver}", "-m", f"Release v{new_ver}: {note}"], cwd=str(ROOT_DIR))
                                 subprocess.run(["git", "push", "origin", "main", "--tags"], cwd=str(ROOT_DIR))
                             reload_agent = True
                             break
@@ -947,14 +984,14 @@ async def run_cli():
 
                         # 13. Read-Only Audit
                         if parsed_cmd == "audit":
-                            out = await stream_response(bot, build_audit_prompt(active_repo, branch, profile["name"]), "AUDIT", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names)
+                            out = await stream_response(bot, build_audit_prompt(active_repo, branch, profile["name"]), "AUDIT", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names, exec_mode="READ-ONLY")
                             save_report(active_repo, branch, active_role_key, out, kind="audit")
                             session.record_turn(branch, active_role_key, active_model_key, "audit", out, "read-only")
                             continue
 
                         # 14. Read-Only Pre-Commit Review
                         if parsed_cmd == "review":
-                            out = await stream_response(bot, build_review_prompt(active_repo, branch, profile["name"]), "REVIEW", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names)
+                            out = await stream_response(bot, build_review_prompt(active_repo, branch, profile["name"]), "REVIEW", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names, exec_mode="READ-ONLY")
                             save_report(active_repo, branch, active_role_key, out, kind="review")
                             session.record_turn(branch, active_role_key, active_model_key, "review", out, "read-only")
                             continue
@@ -980,7 +1017,7 @@ async def run_cli():
                             f"[WORKSPACE CONTEXT]\nProject: {active_repo} | Branch: {branch} ({'dirty' if dirty else 'clean'})\n"
                             f"Role: {profile['name']} | Skills/Plugins: {skills}\n\nTask:\n{cmd}"
                         )
-                        res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"], sub_names)
+                        res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"], sub_names, exec_mode=("PROSE DRAFT" if is_prose else "WRITE + VAULT"))
                         session.record_turn(branch, active_role_key, active_model_key, cmd, res, snap["timestamp"])
                         log_event(active_repo, "TASK_DONE", {"task_id": tid, "session_id": session.session_id, "prompt": cmd})
 
@@ -988,7 +1025,8 @@ async def run_cli():
                             await handle_git_workflow(active_repo, ask_first=True, bot=bot)
                         snaps_now = list_checkpoints(active_repo)
                         snap_tag = f"#{snaps_now[0]['timestamp'][-6:]} ({len(snaps_now)} saved)" if snaps_now else "armed"
-                        console.rule(f"[dim]Vault {snap_tag} • Session {session.session_id[-6:]} ({len(session.data['turns'])} turns) • Git {get_git_status_info(active_repo)['branch']}[/dim]")
+                        done_hms = datetime.datetime.now().strftime("%H:%M:%S")
+                        console.rule(f"[dim][{done_hms}] Vault {snap_tag} • Session {session.session_id[-6:]} ({len(session.data['turns'])} turns) • Git {get_git_status_info(active_repo)['badge']}[/dim]")
 
                     except NavJump as jump:
                         pending_cmd = jump.target_cmd

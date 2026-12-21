@@ -21,7 +21,8 @@ CORA (Central Orchestration & Role Architecture) is a 100% local, open-source mu
 ## Quickstart (macOS / Apple Silicon)
 
 1. Clone & Install:
-   git clone https://github.com
+   git clone https://github.comvarunpilankar/CORA-Agentic.git
+
    cd CORA-Agentic
    python3 -m venv .venv && source .venv/bin/activate
    pip install --no-build-isolation -e .
@@ -50,6 +51,10 @@ On first launch (or via /model), pick any hardware-recommended .litertlm model b
 | /reload | Hot-reload edited YAML profiles or newly downloaded models |
 | audit | Run a read-only technical/operational audit and save a Markdown report |
 | review | Run a read-only pre-commit diff & security review before pushing |
+| /handoff | Generate `<project>/HANDOFF.md` & copy takeover context to clipboard |
+| /release | Bump SemVer (`patch`/`minor`/`major`), sync docs & tag Git release |
+| /help | Display categorized command & shortcut reference table |
+| /status | Show full workspace, hardware, sub-agent & session telemetry |
 
 ## Architecture & Safety Vault
 All snapshots, daily audit/review reports, session transcripts, and structured operation logs (*.jsonl) live outside your project repositories in ~/.cora-vault/<project-name>/ to keep your Git history clean.
@@ -61,7 +66,7 @@ MIT
 Built and maintained by **NIAA SYSTEMS**. Released under the MIT License.
 
 ## Versioning & Release Traceability
-- **Current Release:** `v0.3.2` (tracked in `src/cora/__init__.py`, `pyproject.toml`, and `CHANGELOG.md`).
+- **Current Release:** `v0.4.0` (tracked in `src/cora/__init__.py`, `pyproject.toml`, and `CHANGELOG.md`).
 - **Semantic Versioning (`MAJOR.MINOR.PATCH`):**
   - `MAJOR` (`X.0.0`): Breaking CLI or YAML schema changes.
   - `MINOR` (`0.X.0`): New startup role profiles, slash commands, or model integrations.

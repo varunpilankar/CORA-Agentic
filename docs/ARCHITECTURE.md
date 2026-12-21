@@ -15,3 +15,9 @@ Before any task prompt executes:
 1. Git Object Snapshot: Executes git stash create and tags the commit under refs/tags/cora-backup/<timestamp> without altering your working tree or staging area.
 2. Workspace Tarball: Compresses tracked and untracked files (excluding node_modules, .git, .venv, __pycache__, .wrangler) into ~/.cora-vault/<project>/snapshots/<timestamp>/snapshot.tar.gz.
 3. Session & Audit Persistence: Stores per-project session transcripts (sessions/*.md and *.json), read-only reports (reports/*.md), and operation logs (logs/YYYY-MM-DD.jsonl).
+
+## 4. Live Telemetry & Execution Modes (`src/cora/cli.py`)
+During active tasks, CORA renders a real-time split-pane telemetry bar showing:
+- **Execution Mode:** `READ-ONLY` (`audit`, `review`), `WRITE + VAULT` (engineering/file tasks with pre-task snapshots), or `PROSE DRAFT` (`founder_comms`).
+- **Real-Time Inference Metrics:** Live input/output estimated token counters (`~in / ~out`), streaming throughput (`tok/s`), active sub-agent highlight pills, tool call timestamps, and uncommitted Git file counts (`main * (N changed)`).
+- **Unified Completion Summary:** Collapses temporary trace panes upon completion into a full-width Markdown output card with a single metadata footer detailing total tokens, throughput, tool invocations, mode, and `HH:MM:SS` start/completion timestamps.
