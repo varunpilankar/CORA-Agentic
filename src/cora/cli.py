@@ -18,6 +18,7 @@ from rich.text import Text
 
 from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report, suggest_commit_message
 from cora.engine import (
+    ROOT_DIR,
     auto_cleanup_configs,
     build_cora_config,
     discover_models,
@@ -27,7 +28,7 @@ from cora.engine import (
     pick_best_default_model,
     save_new_profile,
 )
-from cora.handoff import generate_handoff_doc
+from cora.handoff import bump_semver_release, generate_handoff_doc
 from cora.vault import (
     SessionManager,
     create_checkpoint,
@@ -44,7 +45,7 @@ _pt_session = PromptSession()
 KNOWN_COMMANDS = {
     "/project", "/git", "/branch", "/role", "/new-profile",
     "/model", "/draft", "/session", "/logs", "/undo",
-    "/cleanup", "/reload", "/handoff", "/back", "/exit", "/quit",
+    "/cleanup", "/reload", "/handoff", "/release", "/back", "/exit", "/quit",
 }
 BARE_COMMANDS = {"exit", "quit", "audit", "review"}
 
@@ -330,7 +331,7 @@ async def run_cli():
                 f"[bold green]Local Project:[/bold green] {active_repo}  |  [bold green]Git:[/bold green] {git_info['badge']}  |  [bold white]Session:[/bold white] [cyan]{session.session_id}[/cyan]\n"
                 f"[bold cyan]Model:[/bold cyan] {model_info['display_name']} ([dim]{active_model_key}[/dim])  |  [bold dim]Hardware:[/bold dim] {hw['chip']} ({hw['ram_gb']}GB • {hw['backend'].upper()})\n"
                 f"[bold magenta]Role:[/bold magenta] {profile['name']} ([cyan]{active_role_key}[/cyan])  |  [bold yellow]Sub-Agents:[/bold yellow] {', '.join(sub_names)}\n"
-                f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [cyan]/handoff[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]/exit[/dim]",
+                f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [cyan]/handoff[/cyan] • [cyan]/release[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]/exit[/dim]",
                 title=f"[bold cyan]CORA-Agentic v{__version__} — Local Multi-Agent Startup Orchestrator[/bold cyan]",
                 border_style="bright_blue",
             )
@@ -679,6 +680,41 @@ async def run_cli():
                             out_file, _ = generate_handoff_doc(active_repo, active_role_key, active_model_key, copy_to_clipboard=True)
                             console.print(f"[bold green]✓ Saved {out_file} and copied AI handoff context to clipboard![/bold green]")
                             continue
+
+                        # 11B. SemVer Release Bumper & Doc Sync (/release [patch|minor|major])
+                        if parsed_cmd == "/release":
+                            level = parsed_arg.lower() if parsed_arg.lower() in ("patch", "minor", "major") else ""
+                            if not level:
+                                t = Table(title=f"SemVer Release Manager (Current: v{__version__})", box=box.ROUNDED)
+                                t.add_column("#", style="cyan", width=4)
+                                t.add_column("Bump Type", style="bold white")
+                                t.add_column("When to Use", style="dim")
+                                t.add_row("1", "patch (0.0.X)", "Bug fixes, test coverage, and documentation syncs")
+                                t.add_row("2", "minor (0.X.0)", "New role profiles, slash commands, or model support")
+                                t.add_row("3", "major (X.0.0)", "Breaking CLI or YAML profile schema changes")
+                                console.print(t)
+                                pick = menu_ask("Select #", default="1")
+                                level = {"1": "patch", "2": "minor", "3": "major"}.get(pick, pick.lower())
+                            if level not in ("patch", "minor", "major"):
+                                console.print("[yellow]Invalid bump level. Use patch, minor, or major.[/yellow]")
+                                continue
+                            note = menu_ask("Release summary note (optional)", default="")
+                            new_ver, files = bump_semver_release(level=level, summary_note=note)
+                            console.print(
+                                Panel(
+                                    f"[bold green]✓ Bumped CORA-Agentic to v{new_ver}[/bold green]\n"
+                                    f"[dim]Synced files: {', '.join(files)}[/dim]",
+                                    title="[bold cyan]SemVer Release Synced[/bold cyan]",
+                                    border_style="green",
+                                )
+                            )
+                            if Confirm.ask(f"Commit, tag [bold]v{new_ver}[/bold], and push to origin/main now?", default=True):
+                                subprocess.run(["git", "add", "."], cwd=str(ROOT_DIR), check=True)
+                                subprocess.run(["git", "commit", "-m", f"release: v{new_ver}"], cwd=str(ROOT_DIR))
+                                subprocess.run(["git", "tag", "-a", f"v{new_ver}", "-m", f"Release v{new_ver} by NIAA SYSTEMS"], cwd=str(ROOT_DIR))
+                                subprocess.run(["git", "push", "origin", "main", "--tags"], cwd=str(ROOT_DIR))
+                            reload_agent = True
+                            break
 
                         # 12. Multi-Line Raw Draft Mode
                         if parsed_cmd == "/draft":
