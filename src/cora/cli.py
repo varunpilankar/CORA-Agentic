@@ -1,3 +1,4 @@
+import sys
 from cora import __version__
 import asyncio
 import glob
@@ -17,7 +18,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
-from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report, suggest_commit_message
+from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report, suggest_commit_message, suggest_release_note
 from cora.engine import (
     ROOT_DIR,
     auto_cleanup_configs,
@@ -89,7 +90,7 @@ def menu_ask(prompt_text: str, default: str = "") -> str:
         raise NavJump(ans)
     return ans
 
-CMD_META = {"/project": "Switch workspace", "/git": "Commit & push", "/branch": "Switch branch", "/role": "Switch role", "/model": "Switch/install model", "/draft": "Multi-line draft", "/session": "Switch session", "/logs": "View transcript", "/undo": "Rollback files", "/handoff": "Save HANDOFF.md", "/release": "Bump SemVer", "/cleanup": "Prune stale configs", "/help": "Command guide", "/back": "Cancel menu", "/exit": "Quit CORA", "audit": "Read-only audit", "review": "Pre-commit review"}
+CMD_META = {"/project": "Switch workspace", "/git": "Commit & push", "/branch": "Switch branch", "/role": "Switch role", "/model": "Switch/install model", "/draft": "Multi-line draft", "/session": "Switch session", "/logs": "View transcript", "/undo": "Rollback files", "/handoff": "Save HANDOFF.md", "/release": "Bump SemVer", "/cleanup": "Prune stale configs", "/reload": "Reload Python & configs", "/new-profile": "Create YAML role", "/help": "Command guide", "/back": "Cancel menu", "/exit": "Quit CORA", "audit": "Read-only audit", "review": "Pre-commit review"}
 _completer = WordCompleter(list(CMD_META.keys()), meta_dict=CMD_META, ignore_case=True, sentence=True)
 
 def show_help_table():
@@ -394,8 +395,8 @@ async def run_cli():
                             break
 
                         if parsed_cmd == "/reload":
-                            reload_agent = True
-                            break
+                            console.print("[bold cyan]↻ Reloading CORA Python runtime & YAML configs...[/bold cyan]")
+                            os.execv(sys.executable, [sys.executable, "-m", "cora.cli"])
 
                         # 1. Local-First Project Switcher
                         if parsed_cmd == "/project":
@@ -714,7 +715,10 @@ async def run_cli():
                             if level not in ("patch", "minor", "major"):
                                 console.print("[yellow]Invalid bump level. Use patch, minor, or major.[/yellow]")
                                 continue
-                            note = menu_ask("Release summary note (optional)", default="")
+                            auto_note = ""
+                            with console.status("[bold cyan]✨ Drafting release summary from recent changes...[/bold cyan]", spinner="dots"):
+                                auto_note = await suggest_release_note(bot, str(ROOT_DIR), session.data.get("turns", []))
+                            note = menu_ask("Release summary note", default=auto_note)
                             new_ver, files = bump_semver_release(level=level, summary_note=note)
                             console.print(
                                 Panel(

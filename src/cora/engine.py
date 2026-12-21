@@ -276,7 +276,7 @@ def build_cora_config(model_info: dict, repo_path: str, profile: dict, guardrail
     hw = get_hardware_specs()
     size_gb = model_info.get("size_gb", 16.0)
     # Auto-tune speculative decoding: enable only when model fits with >=16GB RAM headroom
-    auto_spec = (hw["ram_gb"] - size_gb) >= 16.0
+    auto_spec = False  # Disabled on Metal GPU to prevent MTP draft command buffer errors
 
     prose_rules = (
         "\n\n### Strict Output Rules (Communication Mode):\n"

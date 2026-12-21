@@ -121,3 +121,15 @@ async def suggest_commit_message(bot, repo_path: str) -> str:
         return first_line[:90] if first_line else "chore: update via CORA-Agentic"
     except Exception:
         return "chore: update via CORA-Agentic"
+
+async def suggest_release_note(bot, repo_path: str, session_turns: list | None = None) -> str:
+    """Builds a clean release summary instantly from recent git commits and session turns."""
+    commits = subprocess.run(
+        ["git", "log", "-n", "3", "--pretty=format:%s"], cwd=repo_path, capture_output=True, text=True
+    ).stdout.strip().splitlines()
+    clean_msgs = [c.split(":", 1)[-1].strip() for c in commits if not c.startswith("release:")]
+    if clean_msgs:
+        return "; ".join(clean_msgs[:2])[:140]
+    if session_turns:
+        return session_turns[-1].get("prompt", "")[:140]
+    return "Maintenance updates and documentation sync"
