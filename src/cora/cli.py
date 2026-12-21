@@ -35,6 +35,26 @@ from cora.vault import (
 )
 
 console = Console()
+from prompt_toolkit import PromptSession
+from prompt_toolkit.key_binding import KeyBindings
+
+_pt_session = PromptSession()
+
+def smart_prompt_input(prompt_label: str, prose_mode: bool = False) -> str:
+    """Reads single-line commands normally, while capturing multi-line pastes in full without premature submit."""
+    kb = KeyBindings()
+
+    @kb.add("enter")
+    def _(event):
+        buf = event.current_buffer
+        # In prose mode, allow Option+Enter or Esc+Enter for manual newlines, Enter submits;
+        # Bracketed paste automatically inserts newlines without triggering 'enter' key!
+        buf.validate_and_handle()
+
+    if prose_mode:
+        console.print("[dim]Tip: Paste multi-line drafts directly (Enter to send, or type /draft for manual multi-line mode).[/dim]")
+    return _pt_session.prompt(prompt_label, key_bindings=kb).strip()
+
 active_live: Live | None = None
 
 def resolve_indexed_choice(raw: str, items: list, key_fn=lambda x: x):
@@ -266,7 +286,9 @@ async def run_cli():
                 git_info = get_git_status_info(active_repo)
                 branch, badge, dirty = git_info["branch"], git_info["badge"], git_info["dirty"]
                 proj = os.path.basename(active_repo)
-                cmd = Prompt.ask(f"\n[bold cyan]{proj}[/bold cyan] [{badge}] ([magenta]{active_role_key}[/magenta] | [blue]{active_model_key}[/blue])").strip()
+                is_prose = profile.get("output_mode") == "prose"
+                console.print(f"\n[bold cyan]{proj}[/bold cyan] [{badge}] ([magenta]{active_role_key}[/magenta] | [blue]{active_model_key}[/blue])")
+                cmd = smart_prompt_input("❯ ", prose_mode=is_prose)
 
                 if not cmd:
                     continue
@@ -610,7 +632,8 @@ async def run_cli():
                 session.record_turn(branch, active_role_key, active_model_key, cmd, res, snap["timestamp"])
                 log_event(active_repo, "TASK_DONE", {"task_id": tid, "session_id": session.session_id, "prompt": cmd})
 
-                handle_git_workflow(active_repo, ask_first=True)
+                if profile.get("output_mode") != "prose":
+                    handle_git_workflow(active_repo, ask_first=True)
 
 def main():
     asyncio.run(run_cli())
