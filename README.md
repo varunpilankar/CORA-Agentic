@@ -61,7 +61,7 @@ MIT
 Built and maintained by **NIAA SYSTEMS**. Released under the MIT License.
 
 ## Versioning & Release Traceability
-- **Current Release:** `v0.3.1` (tracked in `src/cora/__init__.py`, `pyproject.toml`, and `CHANGELOG.md`).
+- **Current Release:** `v0.3.2` (tracked in `src/cora/__init__.py`, `pyproject.toml`, and `CHANGELOG.md`).
 - **Semantic Versioning (`MAJOR.MINOR.PATCH`):**
   - `MAJOR` (`X.0.0`): Breaking CLI or YAML schema changes.
   - `MINOR` (`0.X.0`): New startup role profiles, slash commands, or model integrations.

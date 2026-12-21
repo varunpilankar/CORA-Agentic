@@ -8,5 +8,5 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install pyyaml rich pytest
-      - run: PYTHONPATH=src pytest -v
+      - run: pip install --upgrade pip && pip install -e ".[dev]"
+      - run: pytest -v

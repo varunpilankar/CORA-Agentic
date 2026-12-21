@@ -309,3 +309,28 @@ def build_cora_config(model_info: dict, repo_path: str, profile: dict, guardrail
         policies=policies,
         hooks=[interactive.AskQuestionHook()],
     ).lightweight()
+
+ROLE_HINTS = {
+    "founder_comms": ["email", "draft", "client", "vendor", "banker", "proposal", "follow-up", "follow up", "reply", "message", "letter"],
+    "wp_security": ["wordpress", "wp-", "xmlrpc", "waf", "malware", "hack", "php", "nginx", "hardening"],
+    "tech_content": ["blog", "substack", "linkedin", "reddit", "article", "tutorial", "devrel", "carousel"],
+    "startup_strategy": ["pricing", "moat", "unit economics", "ltv", "cac", "sop", "business model", "canvas"],
+    "growth_marketing": ["campaign", "funnel", "icp", "launch", "gtm", "conversion", "seo", "trend"],
+    "cf_web": ["cloudflare", "wrangler", "worker", "d1", "turnstile", "html", "css", "frontend"],
+}
+
+def detect_better_role(prompt: str, current_role: str, profiles: dict) -> str | None:
+    """Returns a suggested role key if prompt strongly matches another profile, else None."""
+    low = prompt.lower()
+    if len(low) < 12:
+        return None
+    best_role, best_hits = None, 0
+    for rkey, kws in ROLE_HINTS.items():
+        if rkey not in profiles:
+            continue
+        hits = sum(1 for kw in kws if kw in low)
+        if hits > best_hits:
+            best_role, best_hits = rkey, hits
+    if best_role and best_role != current_role and best_hits >= 2:
+        return best_role
+    return None

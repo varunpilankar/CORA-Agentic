@@ -123,13 +123,26 @@ async def suggest_commit_message(bot, repo_path: str) -> str:
         return "chore: update via CORA-Agentic"
 
 async def suggest_release_note(bot, repo_path: str, session_turns: list | None = None) -> str:
-    """Builds a clean release summary instantly from recent git commits and session turns."""
+    """Builds an accurate release summary from active session tasks, uncommitted file changes, or recent commits."""
+    highlights = []
+    if session_turns:
+        for turn in session_turns[-3:]:
+            raw_p = turn.get("prompt", "").strip().splitlines()[0]
+            if raw_p and raw_p.lower() not in ("audit", "review"):
+                highlights.append(raw_p[:70])
+
+    changed_files = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=repo_path, capture_output=True, text=True
+    ).stdout.strip().splitlines()
+    if changed_files:
+        names = [line[3:].strip().split("/")[-1] for line in changed_files[:4]]
+        highlights.append(f"Updated {', '.join(names)}")
+
+    if highlights:
+        return "; ".join(dict.fromkeys(highlights))[:140]
+
     commits = subprocess.run(
         ["git", "log", "-n", "3", "--pretty=format:%s"], cwd=repo_path, capture_output=True, text=True
     ).stdout.strip().splitlines()
     clean_msgs = [c.split(":", 1)[-1].strip() for c in commits if not c.startswith("release:")]
-    if clean_msgs:
-        return "; ".join(clean_msgs[:2])[:140]
-    if session_turns:
-        return session_turns[-1].get("prompt", "")[:140]
-    return "Maintenance updates and documentation sync"
+    return "; ".join(clean_msgs[:2])[:140] if clean_msgs else "UI/UX polish and documentation sync"

@@ -24,6 +24,8 @@ class SessionManager:
                 "repo_path": self.repo_path,
                 "created_at": datetime.datetime.now().isoformat(),
                 "updated_at": datetime.datetime.now().isoformat(),
+                "active_role": None,
+                "active_model": None,
                 "turns": [],
             }
             self._save()
@@ -42,6 +44,8 @@ class SessionManager:
         md_path.write_text("\n".join(lines), encoding="utf-8")
 
     def record_turn(self, branch: str, role: str, model: str, prompt: str, response: str, checkpoint_ts: str):
+        self.data["active_role"] = role
+        self.data["active_model"] = model
         self.data["turns"].append({
             "time": datetime.datetime.now().strftime("%H:%M:%S"),
             "branch": branch,
@@ -131,3 +135,22 @@ def rollback_checkpoint(repo_path: str, timestamp: str | None = None) -> tuple[b
         tar.extractall(path=Path(repo_path).parent)
     log_event(repo_path, "ROLLBACK_EXECUTED", target)
     return True, f"Restored {repo_path} to {target['timestamp']} ({target['reason']})"
+
+def save_project_prefs(repo_path: str, role_key: str, model_key: str):
+    repo_name = os.path.basename(os.path.abspath(os.path.expanduser(repo_path)))
+    pdir = VAULT_ROOT / repo_name
+    pdir.mkdir(parents=True, exist_ok=True)
+    (pdir / "project_prefs.json").write_text(
+        json.dumps({"role": role_key, "model": model_key, "updated_at": datetime.datetime.now().isoformat()}, indent=2),
+        encoding="utf-8",
+    )
+
+def load_project_prefs(repo_path: str) -> dict:
+    repo_name = os.path.basename(os.path.abspath(os.path.expanduser(repo_path)))
+    pfile = VAULT_ROOT / repo_name / "project_prefs.json"
+    if pfile.exists():
+        try:
+            return json.loads(pfile.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
