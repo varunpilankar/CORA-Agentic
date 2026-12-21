@@ -6,8 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 import yaml
-from google.antigravity import LiteRTAgentConfig, policy, types
-from google.antigravity.utils import interactive
+try:
+    from google.antigravity import LiteRTAgentConfig, policy, types
+    from google.antigravity.utils import interactive
+except ImportError:
+    LiteRTAgentConfig = policy = types = interactive = None
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT_DIR / "config"
