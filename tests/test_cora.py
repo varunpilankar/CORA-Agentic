@@ -81,3 +81,9 @@ def test_cli_parsing():
     items_obj = [{"key": "k1", "name": "N1"}, {"key": "k2", "name": "N2"}]
     assert resolve_indexed_choice("1", items_obj, lambda x: x["key"]) == {"key": "k1", "name": "N1"}
     assert resolve_indexed_choice("k2", items_obj, lambda x: x["key"]) == {"key": "k2", "name": "N2"}
+
+def test_help_and_commands():
+    from cora.cli import KNOWN_COMMANDS, parse_exact_command
+    assert "/help" in KNOWN_COMMANDS
+    assert parse_exact_command("/help") == ("/help", "")
+    assert parse_exact_command("/Users/il0g/test.py") == (None, "/Users/il0g/test.py")

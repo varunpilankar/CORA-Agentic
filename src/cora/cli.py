@@ -6,6 +6,7 @@ import subprocess
 import time
 from google.antigravity import Agent, types
 from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 from rich import box
 from rich.console import Console, Group
@@ -45,7 +46,7 @@ _pt_session = PromptSession()
 KNOWN_COMMANDS = {
     "/project", "/git", "/branch", "/role", "/new-profile",
     "/model", "/draft", "/session", "/logs", "/undo",
-    "/cleanup", "/reload", "/handoff", "/release", "/back", "/exit", "/quit",
+    "/cleanup", "/reload", "/handoff", "/release", "/help", "/back", "/exit", "/quit",
 }
 BARE_COMMANDS = {"exit", "quit", "audit", "review"}
 
@@ -88,17 +89,26 @@ def menu_ask(prompt_text: str, default: str = "") -> str:
         raise NavJump(ans)
     return ans
 
-async def smart_prompt_input(prompt_label: str, prose_mode: bool = False) -> str:
-    """Captures single-line commands and full multi-line pastes without premature newline submission."""
+CMD_META = {"/project": "Switch workspace", "/git": "Commit & push", "/branch": "Switch branch", "/role": "Switch role", "/model": "Switch/install model", "/draft": "Multi-line draft", "/session": "Switch session", "/logs": "View transcript", "/undo": "Rollback files", "/handoff": "Save HANDOFF.md", "/release": "Bump SemVer", "/cleanup": "Prune stale configs", "/help": "Command guide", "/back": "Cancel menu", "/exit": "Quit CORA", "audit": "Read-only audit", "review": "Pre-commit review"}
+_completer = WordCompleter(list(CMD_META.keys()), meta_dict=CMD_META, ignore_case=True, sentence=True)
+
+def show_help_table():
+    tbl = Table(title="CORA Command Guide", box=box.SIMPLE_HEAVY)
+    tbl.add_column("Group", style="cyan")
+    tbl.add_column("Command", style="bold white")
+    tbl.add_column("Action", style="dim")
+    for k, desc in CMD_META.items():
+        grp = "Workspace & Git" if k in ("/project", "/git", "/branch", "review", "audit") else ("Roles & Models" if k in ("/role", "/model", "/draft") else "Vault & System")
+        tbl.add_row(grp, k, desc)
+    console.print(tbl)
+
+async def smart_prompt_input(prompt_label: str, prose_mode: bool = False, toolbar: str = "") -> str:
     kb = KeyBindings()
-
     @kb.add("enter")
-    def _(event):
-        event.current_buffer.validate_and_handle()
-
+    def _(e): e.current_buffer.validate_and_handle()
     if prose_mode:
-        console.print("[dim]Tip: Paste multi-line drafts directly (Enter to send, or type /draft for manual multi-line mode).[/dim]")
-    return (await _pt_session.prompt_async(prompt_label, key_bindings=kb)).strip()
+        console.print("[dim]Tip: Paste multi-line drafts directly or type /draft.[/dim]")
+    return (await _pt_session.prompt_async(prompt_label, key_bindings=kb, completer=_completer, complete_while_typing=True, bottom_toolbar=toolbar or None)).strip()
 
 def resolve_indexed_choice(raw: str, items: list, key_fn=lambda x: x):
     val = raw.strip()
@@ -258,7 +268,9 @@ async def stream_response(bot: Agent, prompt: str, task_id: str, repo: str, bran
                                 log.append(line)
                 live.update(render_panel(task_id, repo, branch, model_name, role_name, log, full_text, False, elapsed))
         except (KeyboardInterrupt, asyncio.CancelledError):
-            full_text += "\n\n*[Generation interrupted by user]*"
+            full_text += "\n\n*[Interrupted]*"
+        except Exception as err:
+            full_text += f"\n\n> **⚠️ Stream Error:** `{err}` (Use `/undo` if needed)"
         finally:
             stop_hb.set()
             await hb
@@ -331,7 +343,7 @@ async def run_cli():
                 f"[bold green]Local Project:[/bold green] {active_repo}  |  [bold green]Git:[/bold green] {git_info['badge']}  |  [bold white]Session:[/bold white] [cyan]{session.session_id}[/cyan]\n"
                 f"[bold cyan]Model:[/bold cyan] {model_info['display_name']} ([dim]{active_model_key}[/dim])  |  [bold dim]Hardware:[/bold dim] {hw['chip']} ({hw['ram_gb']}GB • {hw['backend'].upper()})\n"
                 f"[bold magenta]Role:[/bold magenta] {profile['name']} ([cyan]{active_role_key}[/cyan])  |  [bold yellow]Sub-Agents:[/bold yellow] {', '.join(sub_names)}\n"
-                f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [cyan]/handoff[/cyan] • [cyan]/release[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]/exit[/dim]",
+                f"[bold white]Quick Tip:[/bold white] Type [cyan]/[/cyan] for autocomplete • [cyan]/help[/cyan] for full guide • [cyan]/role[/cyan] • [cyan]/project[/cyan] • [dim]/exit[/dim]",
                 title=f"[bold cyan]CORA-Agentic v{__version__} — Local Multi-Agent Startup Orchestrator[/bold cyan]",
                 border_style="bright_blue",
             )
@@ -346,7 +358,8 @@ async def run_cli():
 
                 console.print(f"\n[bold cyan]{proj}[/bold cyan] [{badge}] ([magenta]{active_role_key}[/magenta] | [blue]{active_model_key}[/blue])")
                 try:
-                    raw_cmd = await smart_prompt_input("❯ ", prose_mode=is_prose)
+                    tb = f" {proj} ({branch}) | Role: {active_role_key} | Model: {active_model_key} | /help • /role • /project • /exit "
+                    raw_cmd = await smart_prompt_input("❯ ", prose_mode=is_prose, toolbar=tb)
                 except (KeyboardInterrupt, EOFError):
                     now_ts = time.monotonic()
                     if now_ts - getattr(run_cli, "_last_sigint", 0.0) < 2.0:
@@ -373,6 +386,9 @@ async def run_cli():
                         if parsed_cmd in ("exit", "quit", "/exit", "/quit"):
                             raise NavExit()
 
+                        if parsed_cmd == "/help":
+                            show_help_table()
+                            break
                         if parsed_cmd == "/back":
                             console.print("[dim]Already at main prompt.[/dim]")
                             break

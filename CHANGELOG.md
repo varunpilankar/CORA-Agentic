@@ -6,6 +6,15 @@ This project adheres to [Semantic Versioning](https://semver.org):
 - **MINOR (`0.X.0`)**: New role profiles, slash commands, model integrations, or UX enhancements.
 - **PATCH (`0.0.X`)**: Bug fixes, test coverage, performance tweaks, and documentation syncs.
 
+## [0.3.0] - 2026-12-22
+### Changed
+- Add interactive slash-command autocomplete, persistent bottom status toolbar, categorized /help guide, and stream error recovery
+- `ce32e30` release: v0.2.1
+- `6a86368` feat(release): add /release SemVer workflow and version-stamped HANDOFF.md
+- `922ddfc` docs: release v0.2.0 with SemVer policy, CHANGELOG, and updated docs
+- `c87fa87` chore: sync remaining updates and generated docs
+- `d310993` feat(git): auto-draft conventional commit messages from git diff via active LLM
+
 ## [0.2.1] - 2026-12-22
 ### Changed
 - Add /release SemVer automation and version-stamped HANDOFF.md
