@@ -271,12 +271,25 @@ async def run_cli():
                 if not cmd:
                     continue
                 if cmd.lower() in ("exit", "quit"):
+                    if session.data["turns"]:
+                        with console.status(f"[bold yellow]⏳ Generating progress handoff doc for '{proj}'...[/bold yellow]", spinner="dots"):
+                            h_path, _ = generate_handoff_doc(active_repo, active_role_key, active_model_key, copy_to_clipboard=False)
+                        console.print(
+                            Panel(
+                                f"[bold yellow]⚠ Workspace Updated:[/bold yellow] Auto-generated [cyan]{h_path}[/cyan]\n"
+                                f"[dim]• Vault copy archived in ~/.cora-vault/{proj}/handoffs/\n"
+                                f"• Remember to commit HANDOFF.md if sharing progress with your team.[/dim]",
+                                title="[bold yellow]Auto-Handoff Complete[/bold yellow]",
+                                border_style="yellow",
+                            )
+                        )
                     console.print(f"[dim]Session saved to ~/.cora-vault/{proj}/sessions/{session.session_id}.md[/dim]")
                     return
                 if cmd.lower() == "/reload":
                     break
 
                 if cmd.lower() == "/project" or cmd.lower().startswith("/project "):
+                    prev_repo = active_repo
                     inline_arg = cmd[8:].strip()
                     repos = discover_local_projects()
                     current_pwd = os.path.abspath(os.getcwd())
@@ -318,6 +331,18 @@ async def run_cli():
                                 continue
                         active_repo = manual_path
 
+                    if session.data["turns"] and prev_repo != active_repo:
+                        prev_name = os.path.basename(prev_repo)
+                        with console.status(f"[bold yellow]⏳ Saving progress handoff doc for '{prev_name}' before switching...[/bold yellow]", spinner="dots"):
+                            h_path, _ = generate_handoff_doc(prev_repo, active_role_key, active_model_key, copy_to_clipboard=False)
+                        console.print(
+                            Panel(
+                                f"[bold yellow]⚠ Previous Workspace Updated:[/bold yellow] Saved [cyan]{h_path}[/cyan]\n"
+                                f"[dim]• Archived in ~/.cora-vault/{prev_name}/handoffs/ so you can resume anytime.[/dim]",
+                                title=f"[bold yellow]Auto-Handoff Saved ({prev_name})[/bold yellow]",
+                                border_style="yellow",
+                            )
+                        )
                     os.chdir(active_repo)
                     new_git = get_git_status_info(active_repo)
                     if not new_git["is_git"]:
