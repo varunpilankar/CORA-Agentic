@@ -78,7 +78,7 @@ def list_sessions(repo_path: str) -> list[dict]:
 def create_checkpoint(repo_path: str, reason: str) -> dict:
     repo_path = os.path.abspath(os.path.expanduser(repo_path))
     repo_name = os.path.basename(repo_path)
-    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     snap_dir = VAULT_ROOT / repo_name / "snapshots" / ts
     snap_dir.mkdir(parents=True, exist_ok=True)
 
