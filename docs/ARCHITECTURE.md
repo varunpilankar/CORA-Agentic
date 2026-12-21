@@ -48,3 +48,8 @@ The TUI provides live feedback to maintain user trust:
 *   **Inference Metrics:** Live tracking of token throughput (tok/s) and estimated token counts.
 *   **Execution Mode Visibility:** Clear indicators showing if the agent is in `READ-ONLY`, `WRITE + VAULT`, or `PROSE DRAFT` mode.
 *   **Audit Trace:** Comprehensive metadata including start/end timestamps and tool invocation counts.
+
+## 5. Overnight Batch Queue & Context Isolation (`src/cora/batch.py`)
+- **Command (`/queue`):** Accepts multi-task lists with optional per-task role pinning (`[role_key] task`) and live autocomplete.
+- **Fault Isolation & Selective Rollback:** Each queued item executes in a fresh isolated context (`Agent` instance) with its own pre-task vault snapshot (`~/.cora-vault/<project>/snapshots/<timestamp>/snapshot.tar.gz`) so individual tasks can be inspected or restored without affecting other completed tasks.
+- **Morning Report:** Writes a consolidated Markdown summary (`~/.cora-vault/<project>/reports/queue-<id>-report.md`) detailing completion status, runtime, estimated tokens, and snapshot rollback paths.

@@ -34,6 +34,7 @@ from cora.engine import (
     pick_best_default_model,
     save_new_profile,
 )
+from cora.batch import create_batch_queue, parse_queue_lines, save_batch_state, write_batch_report
 from cora.handoff import bump_semver_release, generate_handoff_doc
 from cora.vault import (
     SessionManager,
@@ -52,7 +53,7 @@ _pt_session = PromptSession()
 
 KNOWN_COMMANDS = {
     "/project", "/git", "/branch", "/role", "/new-profile",
-    "/model", "/draft", "/session", "/logs", "/undo",
+    "/model", "/draft", "/queue", "/session", "/logs", "/undo",
     "/cleanup", "/reload", "/handoff", "/release", "/help", "/status", "/back", "/exit", "/quit",
 }
 BARE_COMMANDS = {"exit", "quit", "audit", "review"}
@@ -101,7 +102,7 @@ async def menu_ask(prompt_text: str, default: str = "") -> str:
         raise NavJump(ans)
     return ans
 
-CMD_META = {"/project": "Switch workspace", "/git": "Commit & push", "/branch": "Switch branch", "/role": "Switch role", "/model": "Switch/install model", "/draft": "Multi-line draft", "/session": "Switch session", "/logs": "View transcript", "/undo": "Rollback files", "/handoff": "Save HANDOFF.md", "/release": "Bump SemVer", "/cleanup": "Prune stale configs", "/reload": "Reload Python & configs", "/new-profile": "Create YAML role", "/help": "Command guide", "/status": "Workspace & hardware info", "/back": "Cancel menu", "/exit": "Quit CORA", "audit": "Read-only audit", "review": "Pre-commit review"}
+CMD_META = {"/project": "Switch workspace", "/git": "Commit & push", "/branch": "Switch branch", "/role": "Switch role", "/model": "Switch/install model", "/draft": "Multi-line draft", "/queue": "Overnight batch task queue", "/session": "Switch session", "/logs": "View transcript", "/undo": "Rollback files", "/handoff": "Save HANDOFF.md", "/release": "Bump SemVer", "/cleanup": "Prune stale configs", "/reload": "Reload Python & configs", "/new-profile": "Create YAML role", "/help": "Command guide", "/status": "Workspace & hardware info", "/back": "Cancel menu", "/exit": "Quit CORA", "audit": "Read-only audit", "review": "Pre-commit review"}
 _completer = WordCompleter(list(CMD_META.keys()), meta_dict=CMD_META, ignore_case=True, WORD=True)
 
 def show_help_table():
@@ -981,6 +982,139 @@ async def run_cli():
                             cmd = "\n".join(lines).strip()
                             if not cmd:
                                 continue
+
+                        # 12B. Overnight Batch Task Queue (/queue)
+                        if parsed_cmd == "/queue":
+                            role_tags = [f"[{rk}]" for rk in profiles.keys()]
+                            q_meta = {f"[{rk}]": profiles[rk]["name"] for rk in profiles.keys()}
+                            q_meta["/run"] = "Execute queued tasks now"
+                            q_meta["/cancel"] = "Abort queue setup"
+                            q_completer = WordCompleter(list(q_meta.keys()), meta_dict=q_meta, ignore_case=True, WORD=True)
+
+                            console.print(
+                                Panel(
+                                    f"[bold bright_white]Enter or paste multiple tasks below (one per line). Pin any role using [bright_yellow][role_key][/bright_yellow] (type [bright_cyan][[/bright_cyan] for role autocomplete).[/bold bright_white]\n"
+                                    f"[bold bright_cyan]Format Examples:[/bold bright_cyan]\n"
+                                    f"  [bright_green]1. [wp_security] Audit nginx headers and disable xmlrpc.php[/bright_green]\n"
+                                    f"  [bright_green]2. [cf_web] Add D1 index for user lookup latency[/bright_green]\n"
+                                    f"  [bright_green]3. Write unit tests for the new auth helper[/bright_green] [dim](uses active role: {active_role_key})[/dim]\n\n"
+                                    f"[dim]Available Role Tags: {', '.join(role_tags)}[/dim]\n"
+                                    f"[bold bright_yellow]Type /run on a new line to start batch execution, or /cancel to abort.[/bold bright_yellow]",
+                                    title="[bold black on bright_cyan] /queue • OVERNIGHT BATCH ORCHESTRATOR [/bold black on bright_cyan]",
+                                    border_style="bright_cyan",
+                                    padding=(0, 1),
+                                )
+                            )
+
+                            raw_lines = []
+                            try:
+                                while True:
+                                    idx_lbl = f"Task #{len(raw_lines) + 1}"
+                                    line = (
+                                        await _pt_session.prompt_async(
+                                            HTML(f"<b><ansibrightcyan>{idx_lbl}</ansibrightcyan></b> <ansibrightwhite>([role] task or /run):</ansibrightwhite> "),
+                                            completer=q_completer,
+                                            complete_while_typing=True,
+                                            style=_PT_STYLE,
+                                        )
+                                    ).strip()
+                                    if line.lower() in ("/run", "run", "/end", "end"):
+                                        break
+                                    if line.lower() == "/cancel":
+                                        raise NavBack()
+                                    if line:
+                                        raw_lines.append(line)
+                            except (KeyboardInterrupt, EOFError):
+                                raise NavBack()
+
+                            parsed_tasks = parse_queue_lines(raw_lines, active_role_key, set(profiles.keys()))
+                            if not parsed_tasks:
+                                console.print("[yellow]No valid tasks entered. Queue cancelled.[/yellow]")
+                                continue
+
+                            qdata = create_batch_queue(active_repo, parsed_tasks)
+
+                            def render_queue_tracker():
+                                qt = Table(title=f"Batch Queue Tracker ({qdata['queue_id']})", box=box.ROUNDED, expand=True)
+                                qt.add_column("#", style="cyan", width=4)
+                                qt.add_column("Status", width=13)
+                                qt.add_column("Role", style="magenta", width=18)
+                                qt.add_column("Snapshot", style="green", width=12)
+                                qt.add_column("Time", style="yellow", width=8)
+                                qt.add_column("Task", style="white")
+                                for it in qdata["items"]:
+                                    st = it["status"]
+                                    st_fmt = (
+                                        "[bold bright_green]✓ DONE[/bold bright_green]" if st == "DONE"
+                                        else ("[bold bright_yellow]⚡ RUNNING[/bold bright_yellow]" if st == "RUNNING"
+                                              else ("[bold bright_red]✗ FAILED[/bold bright_red]" if st in ("FAILED", "INCOMPLETE") else "[dim]• PENDING[/dim]"))
+                                    )
+                                    qt.add_row(str(it["index"]), st_fmt, it["role"], it["snapshot"], f"{it['elapsed_s']:.1f}s", it["prompt"][:65])
+                                console.print(qt)
+
+                            for it in qdata["items"]:
+                                it["status"] = "RUNNING"
+                                save_batch_state(qdata)
+                                render_queue_tracker()
+
+                                t_role_key = it["role"]
+                                t_prof = profiles[t_role_key]
+                                t_subs = [s["name"] for s in t_prof.get("subagents", [])]
+                                t_skills = ", ".join(t_prof.get("plugins", []) + t_prof.get("workspace_skills", []))
+                                t_snap = create_checkpoint(active_repo, f"Queue {qdata['queue_id']} #{it['index']}: {it['prompt'][:45]}")
+                                it["snapshot"] = t_snap["timestamp"]
+
+                                isolated_prompt = (
+                                    f"[WORKSPACE CONTEXT — BATCH TASK #{it['index']}/{len(qdata['items'])}]\n"
+                                    f"Project: {active_repo} | Branch: {get_git_status_info(active_repo)['branch']}\n"
+                                    f"Role: {t_prof['name']} | Skills/Plugins: {t_skills}\n"
+                                    f"Requirement: Complete this task thoroughly and verify your work.\n\nTask:\n{it['prompt']}"
+                                )
+                                t0 = time.monotonic()
+                                try:
+                                    t_cfg = build_cora_config(model_info, active_repo, t_prof, guardrail_handler)
+                                    async with Agent(t_cfg) as q_bot:
+                                        res_txt = await stream_response(
+                                            q_bot,
+                                            isolated_prompt,
+                                            f"Q-{it['index']:02d}",
+                                            active_repo,
+                                            get_git_status_info(active_repo)["branch"],
+                                            model_info["display_name"],
+                                            t_prof["name"],
+                                            [f"[dim]• Pre-task Snapshot #{t_snap['timestamp'][-6:]} saved[/dim]"],
+                                            t_subs,
+                                            exec_mode=("PROSE DRAFT" if t_prof.get("output_mode") == "prose" else "WRITE + VAULT"),
+                                        )
+                                    it["elapsed_s"] = time.monotonic() - t0
+                                    it["tokens"] = max(1, (len(isolated_prompt) + len(res_txt)) // 4)
+                                    it["summary"] = res_txt
+                                    if "Stream Error:" in res_txt or not res_txt.strip():
+                                        it["status"] = "INCOMPLETE"
+                                        it["error_detail"] = "Empty output or runtime stream interruption."
+                                    else:
+                                        it["status"] = "DONE"
+                                    session.record_turn(get_git_status_info(active_repo)["branch"], t_role_key, active_model_key, f"[Queue #{it['index']}] {it['prompt']}", res_txt, t_snap["timestamp"])
+                                except Exception as q_err:
+                                    it["elapsed_s"] = time.monotonic() - t0
+                                    it["status"] = "FAILED"
+                                    it["error_detail"] = str(q_err)
+                                    it["summary"] = f"Task failed with error: {q_err}"
+                                save_batch_state(qdata)
+
+                            render_queue_tracker()
+                            rep_path = write_batch_report(active_repo, qdata)
+                            done_c = sum(1 for x in qdata["items"] if x["status"] == "DONE")
+                            console.print(
+                                Panel(
+                                    f"[bold bright_green]✓ Overnight Batch Finished: {done_c}/{len(qdata['items'])} tasks completed[/bold bright_green]\n"
+                                    f"[bold]Morning Report:[/bold] [bright_cyan]{rep_path}[/bright_cyan]\n"
+                                    f"[dim]• Selective Restore: Each task saved its own snapshot in ~/.cora-vault/{proj}/snapshots/<timestamp>/snapshot.tar.gz[/dim]",
+                                    title="[bold bright_cyan]Batch Execution Overview[/bold bright_cyan]",
+                                    border_style="green",
+                                )
+                            )
+                            continue
 
                         # 13. Read-Only Audit
                         if parsed_cmd == "audit":

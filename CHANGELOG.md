@@ -2,6 +2,15 @@
 
 All notable changes to **CORA-Agentic** are documented in this file.
 
+## [0.5.0] - 2026-12-22
+### Changed
+- Add /queue overnight batch orchestrator with per-task snapshots, high-contrast 3-column Mission Control HUD, live tok/s telemetry, and strict context budgeting
+- `2f27439` docs: refactor and professionalize project documentation
+- `cce5d98` release: v0.4.0 - Added new CLI commands for handoff, release, and status, along with real
+- `58dbe78` fix(handoff): resolve circular import and versioning issues
+- `580c0e8` release: v0.3.2
+- `c0b53ec` release: v0.3.1
+
 ## [0.4.0] - 2026-12-22
 ### Added
 - New CLI commands: `/handoff`, `/release`, and `/status`.

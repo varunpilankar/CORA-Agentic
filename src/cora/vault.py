@@ -57,14 +57,20 @@ class SessionManager:
         })
         self._save()
 
-    def build_resume_context(self, max_turns: int = 4) -> str:
-        recent = self.data["turns"][-max_turns:]
-        if not recent:
+    def build_resume_context(self, max_turns: int = 4, max_chars: int = 6000) -> str:
+        turns = self.data.get("turns", [])[-max_turns:]
+        if not turns:
             return ""
-        summary_lines = ["[RESUMED SESSION CONTEXT — Previous turns in this workspace:]"]
-        for idx, t in enumerate(recent, 1):
-            summary_lines.append(f"{idx}. ({t['role']} @ {t['branch']}) Task: {t['prompt'][:140]} -> Outcome: {t['response'][:220].replace(chr(10), ' ')}")
-        return "\n".join(summary_lines) + "\n\n"
+        lines = ["[PREVIOUS SESSION CONTEXT — CONDENSED]"]
+        used = 0
+        for t in turns:
+            snippet = t["response"].replace("\n", " ").strip()[:500]
+            entry = f"- [{t['time']} | {t['role']} @ {t['branch']}] User: {t['prompt'][:160]} -> Assistant: {snippet}"
+            if used + len(entry) > max_chars:
+                break
+            lines.append(entry)
+            used += len(entry)
+        return "\n".join(lines) + "\n\n"
 
 def list_sessions(repo_path: str) -> list[dict]:
     repo_name = os.path.basename(os.path.abspath(os.path.expanduser(repo_path)))

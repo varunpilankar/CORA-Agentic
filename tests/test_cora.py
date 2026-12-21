@@ -87,3 +87,25 @@ def test_help_and_commands():
     assert "/help" in KNOWN_COMMANDS
     assert parse_exact_command("/help") == ("/help", "")
     assert parse_exact_command("/Users/il0g/test.py") == (None, "/Users/il0g/test.py")
+
+def test_batch_queue_and_report():
+    import tempfile
+    from cora.batch import create_batch_queue, parse_queue_lines, write_batch_report
+    tasks = parse_queue_lines(
+        ["1. [wp_security] Harden xmlrpc", "[cora_dev] Add tests", "Fix typo"],
+        default_role="cf_web",
+        valid_roles={"cf_web", "wp_security", "cora_dev"},
+    )
+    assert len(tasks) == 3
+    assert tasks[0]["role"] == "wp_security"
+    assert tasks[2]["role"] == "cf_web"
+    with tempfile.TemporaryDirectory() as tmp:
+        q = create_batch_queue(tmp, tasks)
+        q["items"][0]["status"] = "DONE"
+        q["items"][1]["status"] = "FAILED"
+        q["items"][1]["snapshot"] = "20261222-050000"
+        q["items"][1]["error_detail"] = "Timeout"
+        rpath = write_batch_report(tmp, q)
+        rep = rpath.read_text(encoding="utf-8")
+        assert "Selective Rollback Tracker" in rep
+        assert "20261222-050000" in rep
