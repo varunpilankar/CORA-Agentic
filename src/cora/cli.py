@@ -307,11 +307,13 @@ def render_panel(
     finished_at: str = "",
     exec_mode: str = "WRITE + VAULT",
     in_tokens: int = 0,
+    tool_tokens: int = 0,
+    task_preview: str = "",
 ) -> Panel:
     snaps = list_checkpoints(repo)
     latest_snap = f"#{snaps[0]['timestamp'][-6:]}" if snaps else "armed"
     git_now = get_git_status_info(repo)
-    out_tokens = max(1, len(text) // 4) if text.strip() else 0
+    out_tokens = (max(1, len(text) // 4) if text.strip() else 0) + tool_tokens
     total_tokens = in_tokens + out_tokens
     tok_per_sec = (out_tokens / elapsed) if (elapsed > 0.15 and out_tokens > 0) else 0.0
 
@@ -324,19 +326,21 @@ def render_panel(
             else "[bold black on bright_yellow] ✍ WRITE + VAULT [/bold black on bright_yellow]"
         )
     )
+    prompt_banner = f"[bold bright_cyan]Task Prompt:[/bold bright_cyan] [bright_white]{task_preview}[/bright_white]\n" if task_preview else ""
 
     if done:
         out_block = Markdown(text) if text.strip() else Text.from_markup("[dim]No text output returned.[/dim]")
         time_span = f"{started_at} → {finished_at}" if started_at and finished_at else f"{elapsed:.1f}s"
         footer = (
             f"[bold bright_green]✓ {task_id}[/bold bright_green] • [bold]{exec_mode}[/bold] • "
-            f"[dim]{time_span} ({elapsed:.1f}s)[/dim] • "
-            f"[bright_cyan]~{in_tokens} in + ~{out_tokens} out = ~{total_tokens} tok[/bright_cyan] ([bright_green]{tok_per_sec:.1f} tok/s[/bright_green]) • "
-            f"[bright_yellow]{tool_count} tool(s)[/bright_yellow] • [dim]Vault {latest_snap}[/dim]"
+            f"[bright_white]{time_span} ({elapsed:.1f}s)[/bright_white] • "
+            f"[bright_cyan]~{in_tokens} in + ~{out_tokens} gen = ~{total_tokens} tok[/bright_cyan] ([bright_green]{tok_per_sec:.1f} tok/s[/bright_green]) • "
+            f"[bright_yellow]{tool_count} tool(s)[/bright_yellow] • [bright_white]Vault {latest_snap}[/bright_white]"
         )
+        body_items = [Text.from_markup(prompt_banner.rstrip()), out_block] if prompt_banner else [out_block]
         return Panel(
-            out_block,
-            title=f"[bold bright_green]✓ {task_id} • {os.path.basename(repo)} ({git_now['badge']}) • {role_name}[/bold bright_green] [dim][{finished_at}][/dim]",
+            Group(*body_items),
+            title=f"[bold bright_green]✓ {task_id} • {os.path.basename(repo)} ({git_now['badge']}) • {role_name}[/bold bright_green] [bright_white][{finished_at}][/bright_white]",
             subtitle=footer,
             border_style="green",
             padding=(1, 2),
@@ -347,13 +351,13 @@ def render_panel(
     top_split.add_column(ratio=2)
 
     pills = [
-        f"[bold black on bright_green] ⚡ {s} [/bold black on bright_green]" if s == active_sub else f"[dim]• {s}[/dim]"
+        f"[bold black on bright_green] ⚡ {s} [/bold black on bright_green]" if s == active_sub else f"[bright_white]• {s}[/bright_white]"
         for s in sub_names
     ]
     roster_line = "  ".join(pills) if pills else f"[cyan]{role_name}[/cyan]"
 
     trace_lines = [f"[bold]Roster:[/bold] {roster_line}   [bold]Mode:[/bold] {mode_badge}", ""]
-    trace_lines.extend(log[-5:] if log else ["[dim]• Dispatching task & monitoring tool calls...[/dim]"])
+    trace_lines.extend(log[-5:] if log else ["[bright_white]• Dispatching task & monitoring tool calls...[/bright_white]"])
     trace_panel = Panel(
         Text.from_markup("\n".join(trace_lines)),
         title="[bold bright_cyan]⚡ Live Agent & Tool Pipeline[/bold bright_cyan]",
@@ -365,8 +369,8 @@ def render_panel(
         Text.from_markup(
             f"[bold]Workspace:[/bold] {os.path.basename(repo)} ({git_now['badge']})\n"
             f"[bold]Vault:[/bold]     [bright_green]{latest_snap}[/bright_green]  |  [bold]Tools:[/bold] [bold bright_yellow]{tool_count}[/bold bright_yellow]\n"
-            f"[bold]Tokens:[/bold]    [bright_cyan]~{in_tokens} in / ~{out_tokens} out[/bright_cyan] ([bold bright_green]{tok_per_sec:.1f} tok/s[/bold bright_green])\n"
-            f"[bold]Started:[/bold]   [dim]{started_at}[/dim]  |  [bold]Elapsed:[/bold] {elapsed:.1f}s"
+            f"[bold]Tokens:[/bold]    [bright_cyan]~{in_tokens} in / ~{out_tokens} gen[/bright_cyan] ([bold bright_green]{tok_per_sec:.1f} tok/s[/bold bright_green])\n"
+            f"[bold]Started:[/bold]   [bright_white]{started_at}[/bright_white]  |  [bold]Elapsed:[/bold] {elapsed:.1f}s"
         ),
         title="[bold bright_magenta]🛡 Live Telemetry & Vault[/bold bright_magenta]",
         border_style="magenta",
@@ -376,8 +380,9 @@ def render_panel(
 
     spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(elapsed * 8) % 10]
     out_block = Markdown(text) if text.strip() else Text.from_markup(f"[bold bright_yellow]{spin} {model_name} ({role_name}) working in {exec_mode} mode... ({elapsed:.1f}s)[/bold bright_yellow]")
+    live_items = [top_split, Text.from_markup(prompt_banner.rstrip()), out_block] if prompt_banner else [top_split, out_block]
     return Panel(
-        Group(top_split, out_block),
+        Group(*live_items),
         title=f"[bold bright_yellow]{spin} {task_id} • {role_name} • {exec_mode} • Started {started_at} — LIVE ({elapsed:.1f}s)[/bold bright_yellow]",
         border_style="yellow",
         padding=(0, 1),
@@ -394,19 +399,23 @@ async def stream_response(
     log: list[str],
     sub_names: list[str] | None = None,
     exec_mode: str = "WRITE + VAULT",
+    user_task: str = "",
 ) -> str:
     global active_live
     subs = sub_names or []
     active_sub = subs[0] if subs else ""
     tool_count = 0
+    tool_tokens = 0
     full_text = ""
     in_tokens = max(1, len(prompt) // 4)
+    raw_preview = (user_task or prompt.split("Task:\n")[-1]).strip().replace("\n", " ")
+    task_preview = raw_preview[:130] + ("..." if len(raw_preview) > 130 else "")
     start = time.monotonic()
-    started_at = datetime.datetime.now().strftime("%H:%M:%S")
+    started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     stop_hb = asyncio.Event()
 
     with Live(
-        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens),
+        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview),
         console=console,
         refresh_per_second=10,
     ) as live:
@@ -414,7 +423,7 @@ async def stream_response(
 
         async def heartbeat():
             while not stop_hb.is_set():
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
                 await asyncio.sleep(0.12)
 
         hb = asyncio.create_task(heartbeat())
@@ -445,15 +454,16 @@ async def stream_response(
                         if tname:
                             tool_count += 1
                             args = getattr(data, "args", None) or getattr(item, "args", None) or getattr(item, "arguments", {}) or {}
+                            tool_tokens += max(8, (len(str(tname)) + len(str(args))) // 4)
                             for s in subs:
                                 if s in str(args) or s in str(tname):
                                     active_sub = s
                             log_event(repo, "TOOL_CALL", {"tool": tname, "args": str(args)[:200]})
                             t_stamp = datetime.datetime.now().strftime("%H:%M:%S")
-                            line = f"[dim][{t_stamp}][/dim] [bold bright_yellow]⚡ {tname}[/bold bright_yellow] → [bright_cyan]{str(args)[:55]}[/bright_cyan]"
+                            line = f"[bright_white][{t_stamp}][/bright_white] [bold bright_yellow]⚡ {tname}[/bold bright_yellow] → [bright_cyan]{str(args)[:55]}[/bright_cyan]"
                             if not log or log[-1] != line:
                                 log.append(line)
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
         except (KeyboardInterrupt, asyncio.CancelledError):
             full_text += "\n\n*[Interrupted]*"
         except Exception as err:
@@ -463,8 +473,8 @@ async def stream_response(
             await hb
             active_live = None
         total_elapsed = time.monotonic() - start
-        finished_at = datetime.datetime.now().strftime("%H:%M:%S")
-        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens))
+        finished_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens, tool_tokens, task_preview))
     return full_text
 
 async def run_cli():
@@ -555,7 +565,7 @@ async def run_cli():
                         f"| Model: <b><ansibrightcyan>{active_model_key}</ansibrightcyan></b> "
                         f"| <ansibrightyellow>/help</ansibrightyellow> • /role • /project • /release • /exit "
                     )
-                    now_hms = datetime.datetime.now().strftime("%H:%M:%S")
+                    now_hms = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                     p_html = f"\n<ansibrightwhite>[{now_hms}]</ansibrightwhite> <b><ansibrightcyan>{proj}</ansibrightcyan></b> [<ansibrightmagenta>{active_role_key}</ansibrightmagenta>] <b><ansibrightgreen>❯</ansibrightgreen></b> "
                     raw_cmd = await smart_prompt_input(p_html, prose_mode=is_prose, toolbar_html=tb_html)
                 except (KeyboardInterrupt, EOFError):
@@ -1151,7 +1161,7 @@ async def run_cli():
                             f"[WORKSPACE CONTEXT]\nProject: {active_repo} | Branch: {branch} ({'dirty' if dirty else 'clean'})\n"
                             f"Role: {profile['name']} | Skills/Plugins: {skills}\n\nTask:\n{cmd}"
                         )
-                        res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"], sub_names, exec_mode=("PROSE DRAFT" if is_prose else "WRITE + VAULT"))
+                        res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"], sub_names, exec_mode=("PROSE DRAFT" if is_prose else "WRITE + VAULT"), user_task=cmd)
                         session.record_turn(branch, active_role_key, active_model_key, cmd, res, snap["timestamp"])
                         log_event(active_repo, "TASK_DONE", {"task_id": tid, "session_id": session.session_id, "prompt": cmd})
 
@@ -1159,7 +1169,7 @@ async def run_cli():
                             await handle_git_workflow(active_repo, ask_first=True, bot=bot)
                         snaps_now = list_checkpoints(active_repo)
                         snap_tag = f"#{snaps_now[0]['timestamp'][-6:]} ({len(snaps_now)} saved)" if snaps_now else "armed"
-                        done_hms = datetime.datetime.now().strftime("%H:%M:%S")
+                        done_hms = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                         console.rule(f"[dim][{done_hms}] Vault {snap_tag} • Session {session.session_id[-6:]} ({len(session.data['turns'])} turns) • Git {get_git_status_info(active_repo)['badge']}[/dim]")
 
                     except NavJump as jump:
