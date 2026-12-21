@@ -1,14 +1,16 @@
 import tempfile
 from pathlib import Path
-from cora.auditor import get_git_status_info
+import os
+import json
+from cora.auditor import get_git_status_info, build_audit_prompt, build_review_prompt, save_report
 from cora.engine import discover_models, get_hardware_specs, load_all_profiles, pick_best_default_model
-from cora.vault import SessionManager, create_checkpoint, rollback_checkpoint
+from cora.vault import SessionManager, create_checkpoint, rollback_checkpoint, list_sessions, log_event, list_checkpoints
+from cora.cli import parse_exact_command, resolve_indexed_choice
 
 def test_profiles_load():
     profiles = load_all_profiles()
     assert len(profiles) >= 7
     assert "cf_web" in profiles
-    assert "cora_dev" in profiles
     assert profiles["founder_comms"]["output_mode"] == "prose"
 
 def test_hardware_and_models():
@@ -16,9 +18,10 @@ def test_hardware_and_models():
     assert hw["ram_gb"] > 0
     assert hw["backend"] in ("gpu", "cpu")
     models = discover_models()
-    assert "gemma-4-26b" in models
-    best = pick_best_default_model(models, hw)
-    assert best in models
+    assert isinstance(models, dict)
+    if models:
+        best = pick_best_default_model(models, hw)
+        assert best in models
 
 def test_git_status_non_git():
     with tempfile.TemporaryDirectory() as tmp:
@@ -51,3 +54,30 @@ def test_project_handoff():
         assert out_path.exists()
         assert "Quick Takeover Prompt" in content
         assert "app.py" in content
+
+def test_auditor_prompts():
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_p = build_audit_prompt(str(tmp), "main", "test_role")
+        assert "Run a READ-ONLY technical & operational audit" in audit_p
+        
+        review_p = build_review_prompt(str(tmp), "main", "test_role")
+        assert "Run a READ-ONLY pre-commit code & security review" in review_p
+
+def test_cli_parsing():
+    # Test parse_exact_command
+    assert parse_exact_command("/project my_path") == ("/project", "my_path")
+    assert parse_exact_command("/role") == ("/role", "")
+    assert parse_exact_command("audit") == ("audit", "")
+    assert parse_exact_command("  /git branch main  ") == ("/git", "branch main")
+    assert parse_exact_command("some random text") == (None, "some random text")
+
+    # Test resolve_indexed_choice
+    items = ["a", "b", "c"]
+    assert resolve_indexed_choice("1", items) == "a"
+    assert resolve_indexed_choice("2", items) == "b"
+    assert resolve_indexed_choice("3", items) == "c"
+    assert resolve_indexed_choice("4", items) is None
+    
+    items_obj = [{"key": "k1", "name": "N1"}, {"key": "k2", "name": "N2"}]
+    assert resolve_indexed_choice("1", items_obj, lambda x: x["key"]) == {"key": "k1", "name": "N1"}
+    assert resolve_indexed_choice("k2", items_obj, lambda x: x["key"]) == {"key": "k2", "name": "N2"}

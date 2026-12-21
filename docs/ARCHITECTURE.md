@@ -13,5 +13,5 @@ At startup, get_hardware_specs() inspects system architecture and memory (sysctl
 ## 3. Dual-Layer Safety Vault (~/.cora-vault/)
 Before any task prompt executes:
 1. Git Object Snapshot: Executes git stash create and tags the commit under refs/tags/cora-backup/<timestamp> without altering your working tree or staging area.
-2. Workspace Tarball: Compresses tracked and untracked files (excluding node_modules, .venv, .git, .wrangler) into ~/.cora-vault/<project>/snapshots/<timestamp>/snapshot.tar.gz.
+2. Workspace Tarball: Compresses tracked and untracked files (excluding node_modules, .git, .venv, __pycache__, .wrangler) into ~/.cora-vault/<project>/snapshots/<timestamp>/snapshot.tar.gz.
 3. Session & Audit Persistence: Stores per-project session transcripts (sessions/*.md and *.json), read-only reports (reports/*.md), and operation logs (logs/YYYY-MM-DD.jsonl).
