@@ -41,3 +41,13 @@ def test_session_manager():
         sm = SessionManager(tmp)
         sm.record_turn("main", "cora_dev", "gemma-4-26b", "test prompt", "test response", "20260101-000000")
         assert "test prompt" in sm.build_resume_context()
+
+def test_project_handoff():
+    import tempfile
+    from cora.handoff import generate_handoff_doc
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "app.py").write_text("print('hi')", encoding="utf-8")
+        out_path, content = generate_handoff_doc(active_repo=tmp, active_role="cf_web", copy_to_clipboard=False)
+        assert out_path.exists()
+        assert "Quick Takeover Prompt" in content
+        assert "app.py" in content
