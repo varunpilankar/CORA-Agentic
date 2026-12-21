@@ -1,3 +1,4 @@
+from cora import __version__
 import asyncio
 import glob
 import os
@@ -330,7 +331,7 @@ async def run_cli():
                 f"[bold cyan]Model:[/bold cyan] {model_info['display_name']} ([dim]{active_model_key}[/dim])  |  [bold dim]Hardware:[/bold dim] {hw['chip']} ({hw['ram_gb']}GB • {hw['backend'].upper()})\n"
                 f"[bold magenta]Role:[/bold magenta] {profile['name']} ([cyan]{active_role_key}[/cyan])  |  [bold yellow]Sub-Agents:[/bold yellow] {', '.join(sub_names)}\n"
                 f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [cyan]/handoff[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]/exit[/dim]",
-                title="[bold cyan]CORA-Agentic — Local Multi-Agent Startup Orchestrator[/bold cyan]",
+                title=f"[bold cyan]CORA-Agentic v{__version__} — Local Multi-Agent Startup Orchestrator[/bold cyan]",
                 border_style="bright_blue",
             )
         )
