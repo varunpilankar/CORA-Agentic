@@ -85,5 +85,39 @@ def save_report(repo_path: str, branch: str, role_key: str, content: str, kind: 
     path = os.path.join(reports_dir, f"{today}-{branch}-{role_key}-{kind}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# CORA {kind.title()} Report ({today} | Branch: {branch} | Role: {role_key})\n\n{content.strip()}\n")
-    console.print(Panel(Markdown(content), title=f"[bold magenta]Saved {kind.title()} Report → {path}[/bold magenta]", border_style="magenta"))
+    console.print(f"[bold magenta]✓ Saved {kind.title()} Report →[/bold magenta] [cyan]{path}[/cyan]")
     return path
+
+async def suggest_commit_message(bot, repo_path: str) -> str:
+    """Uses the active local LLM to draft a Conventional Commit message from git diff."""
+    try:
+        status = subprocess.run(
+            ["git", "status", "--short"], cwd=repo_path, capture_output=True, text=True
+        ).stdout.strip()
+        diff = subprocess.run(
+            ["git", "diff", "--stat"], cwd=repo_path, capture_output=True, text=True
+        ).stdout.strip()
+        patch = subprocess.run(
+            ["git", "diff", "-U2"], cwd=repo_path, capture_output=True, text=True
+        ).stdout.strip()[:2500]
+        if not status and not diff:
+            return "chore: update via CORA-Agentic"
+
+        prompt = (
+            "Generate ONE concise Conventional Commit message (e.g., 'feat(cli): add ...' or 'fix(vault): resolve ...') "
+            "for these changes. Output ONLY the single-line commit message with no quotes, markdown, or extra text:\n\n"
+            f"Status:\n{status}\n\nDiff Summary:\n{diff}\n\nPatch Snippet:\n{patch}"
+        )
+        suggestion = ""
+        stream = await bot.chat(prompt)
+        async for item in stream:
+            if isinstance(item, str):
+                suggestion += item
+            else:
+                delta = getattr(item, "text", None) or getattr(item, "delta", None)
+                if isinstance(delta, str):
+                    suggestion += delta
+        first_line = suggestion.strip().splitlines()[0].strip("`\"' ")
+        return first_line[:90] if first_line else "chore: update via CORA-Agentic"
+    except Exception:
+        return "chore: update via CORA-Agentic"

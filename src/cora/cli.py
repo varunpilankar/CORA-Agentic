@@ -15,7 +15,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
-from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report
+from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report, suggest_commit_message
 from cora.engine import (
     auto_cleanup_configs,
     build_cora_config,
@@ -113,7 +113,7 @@ def discover_local_projects() -> list[str]:
     git_dirs = {os.path.dirname(p) for p in glob.glob(os.path.expanduser("~/*/.git"))}
     return sorted(git_dirs)
 
-def handle_git_workflow(repo_path: str, ask_first: bool = False):
+async def handle_git_workflow(repo_path: str, ask_first: bool = False, bot=None):
     info = get_git_status_info(repo_path)
     proj_name = os.path.basename(repo_path)
 
@@ -162,7 +162,11 @@ def handle_git_workflow(repo_path: str, ask_first: bool = False):
     if choice not in ("1", "2", "3"):
         return
 
-    commit_msg = menu_ask("Commit message", default="chore: update via CORA-Agentic")
+    suggested_msg = "chore: update via CORA-Agentic"
+    if bot is not None:
+        with console.status("[bold cyan]✨ Drafting commit message from git diff...[/bold cyan]", spinner="dots"):
+            suggested_msg = await suggest_commit_message(bot, repo_path)
+    commit_msg = menu_ask("Commit message", default=suggested_msg)
 
     if choice == "2":
         new_branch = menu_ask("New branch name")
@@ -445,7 +449,7 @@ async def run_cli():
 
                         # 2. Git Manager
                         if parsed_cmd == "/git":
-                            handle_git_workflow(active_repo, ask_first=False)
+                            await handle_git_workflow(active_repo, ask_first=False, bot=bot)
                             continue
 
                         # 3. Branch Switcher
@@ -724,7 +728,7 @@ async def run_cli():
                         log_event(active_repo, "TASK_DONE", {"task_id": tid, "session_id": session.session_id, "prompt": cmd})
 
                         if profile.get("output_mode") != "prose":
-                            handle_git_workflow(active_repo, ask_first=True)
+                            await handle_git_workflow(active_repo, ask_first=True, bot=bot)
 
                     except NavJump as jump:
                         pending_cmd = jump.target_cmd
