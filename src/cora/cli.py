@@ -40,7 +40,7 @@ from prompt_toolkit.key_binding import KeyBindings
 
 _pt_session = PromptSession()
 
-def smart_prompt_input(prompt_label: str, prose_mode: bool = False) -> str:
+async def smart_prompt_input(prompt_label: str, prose_mode: bool = False) -> str:
     """Reads single-line commands normally, while capturing multi-line pastes in full without premature submit."""
     kb = KeyBindings()
 
@@ -53,7 +53,7 @@ def smart_prompt_input(prompt_label: str, prose_mode: bool = False) -> str:
 
     if prose_mode:
         console.print("[dim]Tip: Paste multi-line drafts directly (Enter to send, or type /draft for manual multi-line mode).[/dim]")
-    return _pt_session.prompt(prompt_label, key_bindings=kb).strip()
+    return (await _pt_session.prompt_async(prompt_label, key_bindings=kb)).strip()
 
 active_live: Live | None = None
 
@@ -288,7 +288,7 @@ async def run_cli():
                 proj = os.path.basename(active_repo)
                 is_prose = profile.get("output_mode") == "prose"
                 console.print(f"\n[bold cyan]{proj}[/bold cyan] [{badge}] ([magenta]{active_role_key}[/magenta] | [blue]{active_model_key}[/blue])")
-                cmd = smart_prompt_input("❯ ", prose_mode=is_prose)
+                cmd = await smart_prompt_input("❯ ", prose_mode=is_prose)
 
                 if not cmd:
                     continue
