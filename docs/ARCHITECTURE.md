@@ -1,23 +1,50 @@
 # CORA-Agentic Architecture
 
-## 1. Adaptive Hardware Auto-Tuning (src/cora/engine.py)
-At startup, get_hardware_specs() inspects system architecture and memory (sysctl on macOS, /proc/meminfo on Linux) to configure runtime parameters automatically:
-- Backend Selection: Uses Metal/CUDA "gpu" when available and falls back to "cpu" on headless x86 machines.
-- Safe Default Model Selection: Picks the highest-capability local .litertlm model that fits within detected system RAM (min_ram_gb <= ram_gb).
-- Dynamic Speculative Decoding & Context Scaling: Enables enable_speculative_decoding only when >=16 GB of RAM headroom remains above the active model's weight footprint, and scales session resume turns (2 to 6 turns) to match memory capacity.
+CORA (Central Orchestration & Role Architecture) is built on a modular, local-first architecture designed for high-performance agentic orchestration on consumer-grade hardware (specifically Apple Silicon and Linux/NVIDIA).
 
-## 2. Session Rebinding vs. Zero-Reload Commands
-- Zero-Reload Commands (/branch, /git, /session, /undo, audit, review): Execute directly inside the active Agent(cfg) loop with zero model reload latency.
-- Rebind Commands (/project, /role, /model, /reload): Cleanly exit async with Agent(cfg) to release the prior sub-agent graph and workspace sandbox before initializing the new LiteRTAgentConfig. When keeping the same model across role/project switches, macOS keeps the .litertlm weights warm in unified memory/OS page cache for ~1-2s switching.
+## 🏗 Core Components
 
-## 3. Dual-Layer Safety Vault (~/.cora-vault/)
-Before any task prompt executes:
-1. Git Object Snapshot: Executes git stash create and tags the commit under refs/tags/cora-backup/<timestamp> without altering your working tree or staging area.
-2. Workspace Tarball: Compresses tracked and untracked files (excluding node_modules, .git, .venv, __pycache__, .wrangler) into ~/.cora-vault/<project>/snapshots/<timestamp>/snapshot.tar.gz.
-3. Session & Audit Persistence: Stores per-project session transcripts (sessions/*.md and *.json), read-only reports (reports/*.md), and operation logs (logs/YYYY-MM-DD.jsonl).
+### 1. Orchestration Engine (`src/cora/engine.py`)
+The heart of CORA, responsible for the lifecycle of sub-agents and the execution of task loops.
+*   **Hardware-Aware Runtime:** Dynamically configures inference parameters based on system telemetry.
+*   **Role-Based Sub-Agent Graph:** Instantiates specialized agent configurations (YAML-driven) and manages their task context.
+*   **Async Execution Loop:** Manages the interaction between the user, the LLM, and the tool-calling layer.
 
-## 4. Live Telemetry & Execution Modes (`src/cora/cli.py`)
-During active tasks, CORA renders a real-time split-pane telemetry bar showing:
-- **Execution Mode:** `READ-ONLY` (`audit`, `review`), `WRITE + VAULT` (engineering/file tasks with pre-task snapshots), or `PROSE DRAFT` (`founder_comms`).
-- **Real-Time Inference Metrics:** Live input/output estimated token counters (`~in / ~out`), streaming throughput (`tok/s`), active sub-agent highlight pills, tool call timestamps, and uncommitted Git file counts (`main * (N changed)`).
-- **Unified Completion Summary:** Collapses temporary trace panes upon completion into a full-width Markdown output card with a single metadata footer detailing total tokens, throughput, tool invocations, mode, and `HH:MM:SS` start/completion timestamps.
+### 2. Command Line Interface (`src/cora/cli.py`)
+A high-performance, terminal-based user interface built with `rich` and `prompt_toolkit`.
+*   **Command Router:** A custom, robust parser that handles slash-commands, multi-line input (`/draft`), and graceful interruption.
+*   **Real-time TUI:** Provides split-pane telemetry, including inference metrics and execution mode indicators.
+*   **Adaptive Input System:** Supports both instant numeric selection and flexible inline arguments for high-velocity user interaction.
+
+### 3. Safety & Persistence Vault (`~/.cora-vault/`)
+A critical security and recovery layer that ensures no project state is lost and no accidental changes are permanent.
+*   **Atomic Snapshots:** Uses Git-level stashing and `.tar.gz` workspace compression before any destructive/write-enabled task.
+*   **Session Continuity:** Persists all interactions into Markdown transcripts and JSONL audit logs.
+*   **Isolated Storage:** Keeps all backups and logs outside the project repository to prevent Git history pollution.
+
+---
+
+## ⚙️ Deep Dives
+
+### Hardware Optimization & Model Lifecycle
+CORA optimizes the limited resource of unified memory through:
+*   **Dynamic Speculative Decoding:** Enables speculative decoding only when sufficient RAM headroom (>=16GB) is detected.
+*   **Intelligent Backend Selection:** Automatically selects Metal (macOS) or CUDA (Linux) backends.
+*   **Smart Model Loading:** Selects the largest possible `.litertlm` model that fits within the detected hardware constraints.
+
+### Session Management & Rebinding
+To minimize latency, CORA distinguishes between two types of command execution:
+*   **Zero-Reload Commands:** Commands like `/git`, `/branch`, and `/session` execute within the existing `Agent(cfg)` loop, allowing for instantaneous feedback without re-initializing the model.
+*   **Rebind Commands:** Commands like `/role` or `/model` trigger a clean asynchronous exit of the current agent graph to release memory/weights before initializing a new configuration.
+
+### The Dual-Layer Safety Mechanism
+Every `WRITE + VAULT` mode task follows a strict safety protocol:
+1.  **Git Snapshot:** A `git stash` is performed to capture current uncommitted changes.
+2.  **Workspace Snapshot:** A full compressed archive of the project state is stored in the vault.
+3.  **Rollback Capability:** If a task fails or the user executes `/undo`, CORA can instantly restore the working directory to the exact state captured in the last snapshot.
+
+### Real-time Telemetry & UX
+The TUI provides live feedback to maintain user trust:
+*   **Inference Metrics:** Live tracking of token throughput (tok/s) and estimated token counts.
+*   **Execution Mode Visibility:** Clear indicators showing if the agent is in `READ-ONLY`, `WRITE + VAULT`, or `PROSE DRAFT` mode.
+*   **Audit Trace:** Comprehensive metadata including start/end timestamps and tool invocation counts.
