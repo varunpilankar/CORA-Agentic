@@ -13,6 +13,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
+from cora.handoff import generate_handoff_doc
 from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report
 from cora.engine import (
     auto_cleanup_configs,
@@ -254,7 +255,7 @@ async def run_cli():
                 f"[bold green]Local Project:[/bold green] {active_repo}  |  [bold green]Git:[/bold green] {git_info['badge']}  |  [bold white]Session:[/bold white] [cyan]{session.session_id}[/cyan]\n"
                 f"[bold cyan]Model:[/bold cyan] {model_info['display_name']} ([dim]{active_model_key}[/dim])  |  [bold dim]Hardware:[/bold dim] {hw['chip']} ({hw['ram_gb']}GB • {hw['backend'].upper()})\n"
                 f"[bold magenta]Role:[/bold magenta] {profile['name']} ([cyan]{active_role_key}[/cyan])  |  [bold yellow]Sub-Agents:[/bold yellow] {', '.join(sub_names)}\n"
-                f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]exit[/dim]",
+                f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [cyan]/handoff[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]exit[/dim]",
                 title="[bold cyan]CORA-Agentic — Local Multi-Agent Startup Orchestrator[/bold cyan]",
                 border_style="bright_blue",
             )
@@ -538,6 +539,11 @@ async def run_cli():
                     if picked_snap:
                         ok, msg = rollback_checkpoint(active_repo, picked_snap["timestamp"])
                         console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
+                    continue
+
+                if cmd.lower().startswith("/handoff"):
+                    out_file, _ = generate_handoff_doc(active_repo, active_role_key, active_model_key)
+                    console.print(f"[bold green]✓ Saved {out_file} and copied AI handoff context to clipboard![/bold green]")
                     continue
 
                 if cmd.lower() == "/draft":
