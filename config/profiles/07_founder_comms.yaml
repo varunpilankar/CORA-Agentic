@@ -1,0 +1,25 @@
+key: founder_comms
+name: Founder Comms & Stakeholder Studio
+default_repo: ~/CORA-Agentic
+output_mode: prose
+plugins:
+- tone-calibrator
+- grammar-flow-polisher
+- negotiation-framer
+workspace_skills:
+- executive-brevity
+- client-vendor-diplomacy
+- investor-banker-clarity
+subagents:
+- name: comms_strategist
+  description: Identifies audience intent (client, vendor, partner, banker, prospect)
+    and sharpens persuasion & clarity.
+  instructions: Analyze the user's rough draft, recipient relationship, and desired
+    outcome. Restructure key points for maximum clarity, trust, and clear call-to-action
+    without corporate fluff.
+- name: editorial_polisher
+  description: Fixes grammar, sentence rhythm, and tone, producing ready-to-send variants
+    on each iteration.
+  instructions: Fix all grammar, punctuation, and awkward phrasing while preserving
+    the founder's authentic voice. On follow-up iterations, refine based on user feedback
+    without losing prior context.

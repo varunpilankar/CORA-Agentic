@@ -13,15 +13,130 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
-from cora.auditor import build_audit_prompt, get_git_badge, save_report
-from cora.engine import build_cora_config, discover_models, load_all_profiles, save_new_profile
-from cora.vault import create_checkpoint, list_checkpoints, log_event, rollback_checkpoint
+from cora.auditor import build_audit_prompt, build_review_prompt, get_git_status_info, save_report
+from cora.engine import (
+    auto_cleanup_configs,
+    build_cora_config,
+    discover_models,
+    get_hardware_specs,
+    install_trusted_or_custom_model,
+    load_all_profiles,
+    pick_best_default_model,
+    save_new_profile,
+)
+from cora.vault import (
+    SessionManager,
+    create_checkpoint,
+    list_checkpoints,
+    list_sessions,
+    log_event,
+    rollback_checkpoint,
+)
 
 console = Console()
 active_live: Live | None = None
 
-def discover_local_repos() -> list[str]:
-    return [os.path.dirname(p) for p in sorted(glob.glob(os.path.expanduser("~/*/.git")))]
+def resolve_indexed_choice(raw: str, items: list, key_fn=lambda x: x):
+    val = raw.strip()
+    if val.isdigit():
+        idx = int(val)
+        if 1 <= idx <= len(items):
+            return items[idx - 1]
+    for item in items:
+        if str(key_fn(item)).lower() == val.lower():
+            return item
+    return None
+
+def discover_local_projects() -> list[str]:
+    git_dirs = {os.path.dirname(p) for p in glob.glob(os.path.expanduser("~/*/.git"))}
+    return sorted(git_dirs)
+
+def handle_git_workflow(repo_path: str, ask_first: bool = False):
+    info = get_git_status_info(repo_path)
+    proj_name = os.path.basename(repo_path)
+
+    if ask_first:
+        if info["is_git"] and not info["dirty"] and info["has_remote"]:
+            return
+        status_note = (
+            "not initialized with Git yet" if not info["is_git"]
+            else ("local-only (no GitHub remote)" if not info["has_remote"] else f"uncommitted changes on '{info['branch']}'")
+        )
+        if not Confirm.ask(f"[bold cyan]Git Sync:[/bold cyan] '{proj_name}' is {status_note}. Manage Git / Push now?", default=False):
+            return
+
+    console.print(
+        Panel(
+            f"[bold white]Directory:[/bold white] {repo_path}\n"
+            f"[bold white]Git Initialized:[/bold white] {'[green]Yes[/green]' if info['is_git'] else '[red]No[/red]'}  |  "
+            f"[bold white]Branch:[/bold white] {info['branch']}  |  "
+            f"[bold white]Remote Origin:[/bold white] {info['remote_url'] or '[yellow]None (Local Only)[/yellow]'}",
+            title="[bold cyan]Git Repository & Sync Manager[/bold cyan]",
+            border_style="cyan",
+        )
+    )
+
+    if not info["is_git"]:
+        if Confirm.ask("Initialize a local Git repository here (`git init -b main`)?", default=True):
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo_path, check=True)
+            info = get_git_status_info(repo_path)
+        else:
+            return
+
+    t = Table(box=box.SIMPLE)
+    t.add_column("#", style="cyan", width=4)
+    t.add_column("Git Action", style="white")
+    t.add_row("1", f"Commit & push to current branch ([green]{info['branch']}[/green])")
+    t.add_row("2", "Create a new branch, commit & push")
+    t.add_row("3", "Create a new GitHub repository (`gh repo create`) & push")
+    t.add_row("4", "Skip / Cancel")
+    console.print(t)
+
+    choice = Prompt.ask("Select #", choices=["1", "2", "3", "4"], default="4")
+    if choice == "4":
+        return
+
+    commit_msg = Prompt.ask("Commit message", default="chore: update via CORA-Agentic").strip()
+
+    if choice == "2":
+        new_branch = Prompt.ask("New branch name").strip()
+        if new_branch:
+            subprocess.run(["git", "checkout", "-b", new_branch], cwd=repo_path, check=True)
+            info = get_git_status_info(repo_path)
+
+    subprocess.run(["git", "add", "."], cwd=repo_path, check=True)
+    subprocess.run(["git", "commit", "-m", commit_msg], cwd=repo_path)
+
+    if choice == "3" or not info["has_remote"]:
+        if choice != "3":
+            console.print("[yellow]No remote 'origin' is configured for this repo.[/yellow]")
+        repo_slug = Prompt.ask("New GitHub repository name", default=proj_name).strip()
+        vis = Prompt.ask("Visibility [1=Private, 2=Public]", choices=["1", "2"], default="1")
+        visibility = "private" if vis == "1" else "public"
+        subprocess.run(
+            ["gh", "repo", "create", repo_slug, f"--{visibility}", "--source=.", "--remote=origin", "--push"],
+            cwd=repo_path,
+        )
+    else:
+        subprocess.run(["git", "push", "-u", "origin", info["branch"]], cwd=repo_path)
+
+def select_or_resume_session(repo_path: str) -> SessionManager:
+    existing = list_sessions(repo_path)
+    if existing:
+        latest = existing[0]
+        turns = len(latest.get("turns", []))
+        console.print(
+            Panel(
+                f"[bold cyan]Found previous session for {os.path.basename(repo_path)}:[/bold cyan] "
+                f"[white]{latest['session_id']}[/white] ({turns} turns, updated {latest['updated_at'][:16]})\n"
+                f"  [cyan]1.[/cyan] Resume last session   [cyan]2.[/cyan] Start fresh session",
+                border_style="cyan",
+            )
+        )
+        choice = Prompt.ask("Select #", choices=["1", "2", "r", "f"], default="1").lower()
+        if choice in ("1", "r"):
+            return SessionManager(repo_path, session_id=latest["session_id"])
+    return SessionManager(repo_path)
 
 def render_panel(task_id: str, repo: str, branch: str, model_name: str, role_name: str, log: list[str], text: str, done: bool, elapsed: float) -> Panel:
     blocks = []
@@ -75,24 +190,46 @@ async def stream_response(bot: Agent, prompt: str, task_id: str, repo: str, bran
     return full_text
 
 async def run_cli():
+    hw = get_hardware_specs()
+    cleanup_notes = auto_cleanup_configs(dry_run=False)
+    if cleanup_notes:
+        console.print(f"[dim]🧹 Auto-cleanup synced {len(cleanup_notes)} config item(s).[/dim]")
+
     models = discover_models()
     available_models = {k: v for k, v in models.items() if v["available"]}
     if not available_models:
-        console.print("[bold red]No .litertlm models found in ~/.litert-lm/. Download a model first.[/bold red]")
-        return
+        console.print("[bold yellow]No local .litertlm models found yet. Opening Model Manager...[/bold yellow]")
+        model_list = list(models.values())
+        for idx, m in enumerate(model_list, 1):
+            console.print(f"  [cyan]{idx}.[/cyan] {m['display_name']} ({m.get('est_size_gb', '?')} GB) — {m['notes']}")
+        pick = resolve_indexed_choice(Prompt.ask("Select model # to download", default="1"), model_list, lambda x: x["key"])
+        if pick:
+            ok, msg = install_trusted_or_custom_model(pick["key"], pick["hf_repo"], pick["display_name"])
+            console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
+        models = discover_models()
+        available_models = {k: v for k, v in models.items() if v["available"]}
+        if not available_models:
+            return
 
-    active_model_key = "gemma-4-26b" if "gemma-4-26b" in available_models else next(iter(available_models))
+    active_model_key = pick_best_default_model(models, hw)
     profiles = load_all_profiles()
     active_role_key = next(iter(profiles))
-    active_repo = os.path.expanduser(profiles[active_role_key].get("default_repo", "~/niaasystems"))
-    if not os.path.exists(active_repo):
-        repos = discover_local_repos()
-        active_repo = repos[0] if repos else os.getcwd()
 
+    launch_cwd = os.path.abspath(os.getcwd())
+    home_dir = os.path.abspath(os.path.expanduser("~"))
+    if launch_cwd != home_dir:
+        active_repo = launch_cwd
+    else:
+        default_cfg_repo = os.path.expanduser(profiles[active_role_key].get("default_repo", "~/niaasystems"))
+        active_repo = default_cfg_repo if os.path.exists(default_cfg_repo) else launch_cwd
+
+    os.chdir(active_repo)
+    session = select_or_resume_session(active_repo)
     custom_subs = None
-    task_counter = 0
+    task_counter = len(session.data["turns"])
 
     while True:
+        os.chdir(active_repo)
         models = discover_models()
         profiles = load_all_profiles()
         model_info = models[active_model_key]
@@ -109,15 +246,15 @@ async def run_cli():
             return ok
 
         cfg = build_cora_config(model_info, active_repo, profile, guardrail_handler, custom_subs)
-        _, badge, _ = get_git_badge(active_repo)
+        git_info = get_git_status_info(active_repo)
         sub_names = [s.name for s in custom_subs] if custom_subs else [s["name"] for s in profile.get("subagents", [])]
 
         console.print(
             Panel(
-                f"[bold green]Project:[/bold green] {active_repo}  |  [bold green]Branch:[/bold green] {badge}\n"
-                f"[bold cyan]Model:[/bold cyan] {model_info['display_name']} ([dim]{active_model_key}[/dim])\n"
+                f"[bold green]Local Project:[/bold green] {active_repo}  |  [bold green]Git:[/bold green] {git_info['badge']}  |  [bold white]Session:[/bold white] [cyan]{session.session_id}[/cyan]\n"
+                f"[bold cyan]Model:[/bold cyan] {model_info['display_name']} ([dim]{active_model_key}[/dim])  |  [bold dim]Hardware:[/bold dim] {hw['chip']} ({hw['ram_gb']}GB • {hw['backend'].upper()})\n"
                 f"[bold magenta]Role:[/bold magenta] {profile['name']} ([cyan]{active_role_key}[/cyan])  |  [bold yellow]Sub-Agents:[/bold yellow] {', '.join(sub_names)}\n"
-                f"[bold white]Commands:[/bold white] [cyan]/model[/cyan] • [cyan]/role[/cyan] • [cyan]/new-profile[/cyan] • [cyan]/project[/cyan] • [cyan]/branch[/cyan] • [cyan]/undo[/cyan] • [magenta]audit[/magenta] • [dim]exit[/dim]",
+                f"[bold white]Commands:[/bold white] [cyan]/project[/cyan] • [cyan]/git[/cyan] • [cyan]/branch[/cyan] • [cyan]/role[/cyan] • [cyan]/model[/cyan] • [cyan]/draft[/cyan] • [cyan]/session[/cyan] • [cyan]/logs[/cyan] • [cyan]/undo[/cyan] • [magenta]audit[/magenta] • [yellow]review[/yellow] • [dim]exit[/dim]",
                 title="[bold cyan]CORA-Agentic — Local Multi-Agent Startup Orchestrator[/bold cyan]",
                 border_style="bright_blue",
             )
@@ -125,39 +262,212 @@ async def run_cli():
 
         async with Agent(cfg) as bot:
             while True:
-                branch, badge, dirty = get_git_badge(active_repo)
+                git_info = get_git_status_info(active_repo)
+                branch, badge, dirty = git_info["branch"], git_info["badge"], git_info["dirty"]
                 proj = os.path.basename(active_repo)
                 cmd = Prompt.ask(f"\n[bold cyan]{proj}[/bold cyan] [{badge}] ([magenta]{active_role_key}[/magenta] | [blue]{active_model_key}[/blue])").strip()
 
                 if not cmd:
                     continue
                 if cmd.lower() in ("exit", "quit"):
+                    console.print(f"[dim]Session saved to ~/.cora-vault/{proj}/sessions/{session.session_id}.md[/dim]")
                     return
                 if cmd.lower() == "/reload":
                     break
 
-                if cmd.lower().startswith("/model"):
+                if cmd.lower() == "/project" or cmd.lower().startswith("/project "):
+                    inline_arg = cmd[8:].strip()
+                    repos = discover_local_projects()
+                    current_pwd = os.path.abspath(os.getcwd())
+
+                    if inline_arg:
+                        sel = inline_arg
+                    else:
+                        t = Table(title="Switch Local Project Workspace", box=box.ROUNDED)
+                        t.add_column("#", style="cyan", width=4)
+                        t.add_column("Local Path", style="bold white")
+                        t.add_column("Git & Remote Status", style="green")
+
+                        pwd_info = get_git_status_info(current_pwd)
+                        t.add_row("0", f"{current_pwd} [dim](current active directory)[/dim]", pwd_info["badge"])
+                        for idx, r in enumerate(repos, 1):
+                            r_info = get_git_status_info(r)
+                            t.add_row(str(idx), r, r_info["badge"])
+                        clone_idx = len(repos) + 1
+                        t.add_row(str(clone_idx), "[dim]Clone a remote Git repository locally...[/dim]", "[dim]Optional[/dim]")
+                        console.print(t)
+                        console.print("[dim]Enter a # key above, or paste ANY manual local folder path.[/dim]")
+                        sel = Prompt.ask("Select # or local path", default="0").strip()
+
+                    if sel.lower() == "clone" or (not inline_arg and sel == str(len(repos) + 1)):
+                        repo_url = Prompt.ask("Git repository URL to clone").strip()
+                        dest_dir = os.path.abspath(os.path.expanduser(Prompt.ask("Clone into local path", default=f"~/{os.path.basename(repo_url).removesuffix('.git')}")))
+                        subprocess.run(["git", "clone", repo_url, dest_dir], check=True)
+                        active_repo = dest_dir
+                    elif sel == "0":
+                        active_repo = current_pwd
+                    elif sel.isdigit() and 1 <= int(sel) <= len(repos):
+                        active_repo = repos[int(sel) - 1]
+                    else:
+                        manual_path = os.path.abspath(os.path.expanduser(sel))
+                        if not os.path.exists(manual_path):
+                            if Confirm.ask(f"Directory '{manual_path}' does not exist. Create it locally?", default=True):
+                                os.makedirs(manual_path, exist_ok=True)
+                            else:
+                                continue
+                        active_repo = manual_path
+
+                    os.chdir(active_repo)
+                    new_git = get_git_status_info(active_repo)
+                    if not new_git["is_git"]:
+                        if Confirm.ask(f"[yellow]'{os.path.basename(active_repo)}' is not a Git repository yet. Initialize Git now?[/yellow]", default=True):
+                            subprocess.run(["git", "init", "-b", "main"], cwd=active_repo, check=True)
+
+                    console.print(f"[bold green]✓ Switched local project to: {active_repo}[/bold green]")
+                    session = select_or_resume_session(active_repo)
+                    task_counter = len(session.data["turns"])
+                    break
+
+                if cmd.lower().startswith("/git"):
+                    handle_git_workflow(active_repo, ask_first=False)
+                    continue
+
+                if cmd.lower() == "/branch" or cmd.lower().startswith("/branch "):
+                    if not git_info["is_git"]:
+                        console.print("[yellow]Not a Git repository yet. Run /git to initialize.[/yellow]")
+                        continue
+                    b_arg = cmd[7:].strip()
+                    if not b_arg:
+                        raw_branches = subprocess.run(["git", "branch", "--format=%(refname:short)"], cwd=active_repo, capture_output=True, text=True).stdout.splitlines()
+                        branches = [b.strip() for b in raw_branches if b.strip()]
+                        t = Table(title=f"Git Branches ({proj})", box=box.ROUNDED)
+                        t.add_column("#", style="cyan", width=4)
+                        t.add_column("Branch", style="bold white")
+                        t.add_column("State", style="green")
+                        for idx, br in enumerate(branches, 1):
+                            t.add_row(str(idx), br, "Active" if br == branch else "")
+                        new_idx = len(branches) + 1
+                        t.add_row(str(new_idx), "[cyan]+ Create new branch...[/cyan]", "")
+                        console.print(t)
+                        sel = Prompt.ask("Select # or branch name", default="1").strip()
+                        if sel == str(new_idx):
+                            b_arg = "new:" + Prompt.ask("New branch name").strip()
+                        else:
+                            picked = resolve_indexed_choice(sel, branches)
+                            b_arg = picked if picked else sel
+
+                    if b_arg.startswith("new:"):
+                        subprocess.run(["git", "checkout", "-b", b_arg.split(":", 1)[1].strip()], cwd=active_repo)
+                    elif b_arg:
+                        subprocess.run(["git", "checkout", b_arg], cwd=active_repo)
+                    continue
+
+                if cmd.lower() == "/model" or cmd.lower().startswith("/model "):
                     models = discover_models()
-                    t = Table(title="Available Local LiteRT Models", box=box.ROUNDED)
-                    t.add_column("Key", style="cyan")
-                    t.add_column("Name", style="bold white")
-                    t.add_column("Status", style="green")
-                    t.add_column("Notes", style="dim")
-                    for k, m in models.items():
-                        status = "Ready" if m["available"] else "Not Downloaded"
-                        t.add_row(k, m["display_name"], status, m.get("notes", ""))
-                    console.print(t)
-                    sel = Prompt.ask("Select model key", default=active_model_key).strip()
-                    if sel in models and models[sel]["available"]:
-                        active_model_key = sel
+                    model_list = list(models.values())
+                    inline_m = cmd[6:].strip()
+                    picked_model = resolve_indexed_choice(inline_m, model_list, lambda x: x["key"]) if inline_m else None
+
+                    if not picked_model:
+                        console.print(f"[bold cyan]Detected Hardware:[/bold cyan] {hw['chip']} ({hw['ram_gb']} GB Unified Memory • Backend: {hw['backend'].upper()})")
+                        console.print(f"[bold green]Recommended Tier:[/bold green] {hw['recommended_tier']}\n")
+                        t = Table(title="Trusted & Local LiteRT Models", box=box.ROUNDED)
+                        t.add_column("#", style="cyan", width=4)
+                        t.add_column("Model Name", style="bold white")
+                        t.add_column("Size", style="yellow", width=8)
+                        t.add_column("Hardware Fit", style="magenta", width=16)
+                        t.add_column("Status", style="green", width=22)
+                        t.add_column("Notes", style="dim")
+
+                        for idx, m in enumerate(model_list, 1):
+                            fit = f"✓ Optimal ({m.get('min_ram_gb', 8)}G+)" if m["supported"] else f"⚠ Needs {m.get('min_ram_gb')}G+"
+                            if m["key"] == active_model_key:
+                                status = "[bold green]● Active & Ready[/bold green]"
+                            elif m["available"]:
+                                status = "[green]✓ Ready to Use[/green]"
+                            else:
+                                status = "[cyan]⬇ Download & Install[/cyan]"
+                            sz = f"{m['size_gb']} GB" if m.get("size_gb") else "-"
+                            t.add_row(str(idx), m["display_name"], sz, fit, status, m.get("notes", ""))
+
+                        custom_idx = len(model_list) + 1
+                        t.add_row(str(custom_idx), "[cyan]+ Install Custom Hugging Face / URL Model...[/cyan]", "-", "-", "[cyan]Custom[/cyan]", "Add any .litertlm model")
+                        console.print(t)
+
+                        sel = Prompt.ask("Select #", default="1").strip()
+                        if sel == str(custom_idx):
+                            slug = Prompt.ask("Local model key/folder (e.g., gemma-4-custom)").strip()
+                            dname = Prompt.ask("Display Name", default=slug).strip()
+                            src = Prompt.ask("Hugging Face repo ID or direct .litertlm URL").strip()
+                            ok, msg = install_trusted_or_custom_model(slug, src, dname)
+                            console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
+                            if ok:
+                                active_model_key = slug
+                                break
+                            continue
+                        picked_model = resolve_indexed_choice(sel, model_list, lambda x: x["key"])
+
+                    if picked_model:
+                        if picked_model["available"]:
+                            active_model_key = picked_model["key"]
+                            console.print(f"[bold green]✓ Switching to {picked_model['display_name']}...[/bold green]")
+                            break
+                        else:
+                            if not picked_model["supported"]:
+                                console.print(f"[bold yellow]Warning:[/bold yellow] {picked_model['display_name']} recommends {picked_model['min_ram_gb']}GB+ RAM (you have {hw['ram_gb']}GB).")
+                            if Confirm.ask(f"Download & configure [bold]{picked_model['display_name']}[/bold] (~{picked_model['est_size_gb']} GB) now?", default=True):
+                                ok, msg = install_trusted_or_custom_model(picked_model["key"], picked_model["hf_repo"], picked_model["display_name"])
+                                console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
+                                if ok:
+                                    active_model_key = picked_model["key"]
+                                    break
+                    else:
+                        console.print("[yellow]Invalid selection.[/yellow]")
+                    continue
+
+                if cmd.lower() == "/role" or cmd.lower().startswith("/role "):
+                    profiles = load_all_profiles()
+                    profile_list = list(profiles.values())
+                    inline_r = cmd[5:].strip()
+                    picked_role = resolve_indexed_choice(inline_r, profile_list, lambda x: x["key"]) if inline_r else None
+
+                    if not picked_role:
+                        t = Table(title="Startup Role Profiles (config/profiles/*.yaml)", box=box.ROUNDED)
+                        t.add_column("#", style="cyan", width=4)
+                        t.add_column("Key", style="dim", width=18)
+                        t.add_column("Role", style="bold white")
+                        t.add_column("Sub-Agents", style="yellow")
+                        for idx, p in enumerate(profile_list, 1):
+                            active_mark = " [green]●[/green]" if p["key"] == active_role_key else ""
+                            t.add_row(str(idx), p["key"], p["name"] + active_mark, ", ".join(s["name"] for s in p.get("subagents", [])))
+                        custom_idx = len(profile_list) + 1
+                        t.add_row(str(custom_idx), "custom", "[cyan]+ Temporary Custom Team...[/cyan]", "Define N sub-agents on the fly")
+                        console.print(t)
+
+                        sel = Prompt.ask("Select #", default="1").strip()
+                        if sel.lower() == "custom" or sel == str(custom_idx):
+                            n = int(Prompt.ask("Number of sub-agents", default="2"))
+                            custom_subs = []
+                            for i in range(n):
+                                sn = Prompt.ask(f"Sub-agent #{i+1} name")
+                                sd = Prompt.ask(f"Sub-agent #{i+1} instructions & skills")
+                                custom_subs.append(types.SubagentConfig(name=sn, description=sd, system_instructions=sd))
+                            break
+                        picked_role = resolve_indexed_choice(sel, profile_list, lambda x: x["key"])
+
+                    if picked_role:
+                        active_role_key = picked_role["key"]
+                        custom_subs = None
+                        console.print(f"[bold green]✓ Switched role to {picked_role['name']}[/bold green]")
                         break
-                    console.print("[yellow]Model unavailable or invalid key.[/yellow]")
                     continue
 
                 if cmd.lower().startswith("/new-profile"):
                     pkey = Prompt.ask("Profile key (e.g., fundraising)").strip().lower().replace(" ", "_")
                     pname = Prompt.ask("Display Name (e.g., Fundraising & Investor Ops)").strip()
                     prepo = Prompt.ask("Default Repo Path", default=active_repo).strip()
+                    mode_choice = Prompt.ask("Output style [1=Engineering Table, 2=Clean Copy-Paste Prose]", choices=["1", "2"], default="1")
+                    omode = "prose" if mode_choice == "2" else "table"
                     pplug = [x.strip() for x in Prompt.ask("Plugins (comma-separated)", default="financial-modeler, pitch-deck").split(",") if x.strip()]
                     pskill = [x.strip() for x in Prompt.ask("Workspace Skills (comma-separated)", default="investor-memo").split(",") if x.strip()]
                     count = int(Prompt.ask("How many sub-agents?", default="2"))
@@ -167,71 +477,91 @@ async def run_cli():
                         sd = Prompt.ask(f"Sub-agent #{i+1} short description").strip()
                         si = Prompt.ask(f"Sub-agent #{i+1} instructions").strip()
                         subs_list.append({"name": sn, "description": sd, "instructions": si})
-                    saved = save_new_profile(pkey, pname, prepo, pplug, pskill, subs_list)
+                    saved = save_new_profile(pkey, pname, prepo, pplug, pskill, subs_list, output_mode=omode)
                     console.print(f"[bold green]✓ Saved new profile to {saved}[/bold green]")
                     active_role_key = pkey
                     custom_subs = None
                     break
 
-                if cmd.lower().startswith("/role"):
-                    profiles = load_all_profiles()
-                    t = Table(title="Startup Role Profiles (config/profiles/*.yaml)", box=box.ROUNDED)
-                    t.add_column("Key", style="cyan")
-                    t.add_column("Role", style="bold white")
-                    t.add_column("Sub-Agents", style="yellow")
-                    for k, p in profiles.items():
-                        t.add_row(k, p["name"], ", ".join(s["name"] for s in p.get("subagents", [])))
-                    t.add_row("custom", "Temporary Custom Team", "Define N sub-agents for this session")
+                if cmd.lower().startswith("/session"):
+                    sessions = list_sessions(active_repo)[:8]
+                    t = Table(title=f"Sessions for {proj}", box=box.ROUNDED)
+                    t.add_column("#", style="cyan", width=4)
+                    t.add_column("Session ID", style="bold white")
+                    t.add_column("Turns", style="yellow")
+                    t.add_column("Last Updated", style="dim")
+                    t.add_row("0", "[green]+ Start New Fresh Session[/green]", "0", "Now")
+                    for idx, s in enumerate(sessions, 1):
+                        t.add_row(str(idx), s["session_id"], str(len(s.get("turns", []))), s["updated_at"][:19])
                     console.print(t)
-                    sel = Prompt.ask("Select role key", default=active_role_key).strip()
-                    if sel == "custom":
-                        n = int(Prompt.ask("Number of sub-agents", default="2"))
-                        custom_subs = []
-                        for i in range(n):
-                            sn = Prompt.ask(f"Sub-agent #{i+1} name")
-                            sd = Prompt.ask(f"Sub-agent #{i+1} instructions & skills")
-                            custom_subs.append(types.SubagentConfig(name=sn, description=sd, system_instructions=sd))
-                        break
-                    elif sel in profiles:
-                        active_role_key = sel
-                        custom_subs = None
-                        break
+                    sel = Prompt.ask("Select #", default="0").strip()
+                    if sel == "0" or sel.lower() == "new":
+                        session = SessionManager(active_repo)
+                    else:
+                        picked_s = resolve_indexed_choice(sel, sessions, lambda x: x["session_id"])
+                        session = SessionManager(active_repo, session_id=picked_s["session_id"]) if picked_s else SessionManager(active_repo)
+                    task_counter = len(session.data["turns"])
+                    console.print(f"[bold green]✓ Active session: {session.session_id}[/bold green]")
                     continue
 
-                if cmd.lower().startswith("/project"):
-                    repos = discover_local_repos()
-                    for idx, r in enumerate(repos, 1):
-                        b, _, d = get_git_badge(r)
-                        console.print(f"  [cyan]{idx}.[/cyan] {r} ({b}{' *' if d else ''})")
-                    sel = Prompt.ask("Project number or path").strip()
-                    active_repo = repos[int(sel) - 1] if (sel.isdigit() and 1 <= int(sel) <= len(repos)) else os.path.abspath(os.path.expanduser(sel))
+                if cmd.lower().startswith("/logs"):
+                    md_path = os.path.expanduser(f"~/.cora-vault/{proj}/sessions/{session.session_id}.md")
+                    if os.path.exists(md_path):
+                        console.print(Panel(Markdown(open(md_path, encoding="utf-8").read()[-3500:]), title=f"Session Transcript ({session.session_id})"))
+                    else:
+                        console.print("[dim]No turns recorded in this session yet.[/dim]")
+                    continue
+
+                if cmd.lower().startswith("/cleanup"):
+                    changes = auto_cleanup_configs(dry_run=False)
+                    for c in changes:
+                        console.print(f"  [green]✓[/green] {c}")
+                    if not changes:
+                        console.print("[dim]All configs, models, and caches are clean.[/dim]")
                     break
 
-                if cmd.lower().startswith("/branch"):
-                    out = subprocess.run(["git", "branch", "-a"], cwd=active_repo, capture_output=True, text=True).stdout
-                    console.print(Panel(out or "No branches", title=f"Git Branches ({proj})"))
-                    b = Prompt.ask("Checkout branch (use 'new:<name>' to create)").strip()
-                    if b.startswith("new:"):
-                        subprocess.run(["git", "checkout", "-b", b.split(":", 1)[1].strip()], cwd=active_repo)
-                    elif b:
-                        subprocess.run(["git", "checkout", b], cwd=active_repo)
-                    continue
-
                 if cmd.lower().startswith("/undo"):
-                    snaps = list_checkpoints(active_repo)
+                    snaps = list_checkpoints(active_repo)[:8]
                     if not snaps:
                         console.print("[yellow]No checkpoints found.[/yellow]")
                         continue
-                    for s in snaps[:6]:
-                        console.print(f"  [cyan]{s['timestamp']}[/cyan] | branch: [green]{s['branch']}[/green] | {s['reason']}")
-                    ts = Prompt.ask("Timestamp to restore", default=snaps[0]["timestamp"])
-                    ok, msg = rollback_checkpoint(active_repo, ts)
-                    console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
+                    t = Table(title=f"Backup Checkpoints ({proj})", box=box.ROUNDED)
+                    t.add_column("#", style="cyan", width=4)
+                    t.add_column("Timestamp", style="bold white")
+                    t.add_column("Branch", style="green")
+                    t.add_column("Reason", style="dim")
+                    for idx, s in enumerate(snaps, 1):
+                        t.add_row(str(idx), s["timestamp"], s["branch"], s["reason"])
+                    console.print(t)
+                    sel = Prompt.ask("Select # to restore", default="1").strip()
+                    picked_snap = resolve_indexed_choice(sel, snaps, lambda x: x["timestamp"])
+                    if picked_snap:
+                        ok, msg = rollback_checkpoint(active_repo, picked_snap["timestamp"])
+                        console.print(f"[bold green]✓ {msg}[/bold green]" if ok else f"[bold red]✗ {msg}[/bold red]")
                     continue
+
+                if cmd.lower() == "/draft":
+                    console.print("[bold cyan]Paste your multi-line draft/message below. Type END on a new line when finished:[/bold cyan]")
+                    lines = []
+                    while True:
+                        line = input()
+                        if line.strip() == "END":
+                            break
+                        lines.append(line)
+                    cmd = "\n".join(lines).strip()
+                    if not cmd:
+                        continue
 
                 if cmd.lower() == "audit":
                     out = await stream_response(bot, build_audit_prompt(active_repo, branch, profile["name"]), "AUDIT", active_repo, branch, model_info["display_name"], profile["name"], [])
-                    save_report(active_repo, branch, active_role_key, out)
+                    save_report(active_repo, branch, active_role_key, out, kind="audit")
+                    session.record_turn(branch, active_role_key, active_model_key, "audit", out, "read-only")
+                    continue
+
+                if cmd.lower() == "review":
+                    out = await stream_response(bot, build_review_prompt(active_repo, branch, profile["name"]), "REVIEW", active_repo, branch, model_info["display_name"], profile["name"], [])
+                    save_report(active_repo, branch, active_role_key, out, kind="review")
+                    session.record_turn(branch, active_role_key, active_model_key, "review", out, "read-only")
                     continue
 
                 snap = create_checkpoint(active_repo, f"Task: {cmd[:60]}")
@@ -239,12 +569,17 @@ async def run_cli():
                 task_counter += 1
                 tid = f"T-{task_counter:02d}"
                 skills = ", ".join(profile.get("plugins", []) + profile.get("workspace_skills", []))
+                resume_ctx = session.build_resume_context(max_turns=hw["max_context_turns"])
                 full_prompt = (
+                    f"{resume_ctx}"
                     f"[WORKSPACE CONTEXT]\nProject: {active_repo} | Branch: {branch} ({'dirty' if dirty else 'clean'})\n"
                     f"Role: {profile['name']} | Skills/Plugins: {skills}\n\nTask:\n{cmd}"
                 )
                 res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"])
-                log_event(active_repo, "TASK_DONE", {"task_id": tid, "prompt": cmd, "summary": res[:400]})
+                session.record_turn(branch, active_role_key, active_model_key, cmd, res, snap["timestamp"])
+                log_event(active_repo, "TASK_DONE", {"task_id": tid, "session_id": session.session_id, "prompt": cmd})
+
+                handle_git_workflow(active_repo, ask_first=True)
 
 def main():
     asyncio.run(run_cli())

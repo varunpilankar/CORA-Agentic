@@ -1,0 +1,31 @@
+key: cora_dev
+name: CORA-Agentic Core Maintainer & OSS
+default_repo: ~/CORA-Agentic
+output_mode: table
+plugins:
+- python-profiler
+- rich-tui-designer
+- git-release-manager
+- docs-sync
+workspace_skills:
+- agent-architecture
+- cli-ux-polish
+- oss-documentation
+subagents:
+- name: core_architect
+  description: Improves CORA engine, LiteRT memory management, vault snapshots, and
+    profile extensibility.
+  instructions: Inspect ~/CORA-Agentic/src/cora/ and config/. Design clean, modular
+    Python improvements, fix bugs, optimize Apple Silicon unified memory handling,
+    and maintain backward compatibility for YAML profiles.
+- name: cli_ux_engineer
+  description: Polishes Rich terminal UI, slash commands, error handling, and onboarding
+    ergonomics.
+  instructions: Enhance Rich panels, tables, slash-command shortcuts, and interactive
+    prompts in src/cora/cli.py so early-stage founders can operate CORA effortlessly
+    without friction.
+- name: oss_docs_lead
+  description: Keeps README.md, docs/ARCHITECTURE.md, changelogs, and issue templates
+    synchronized with code.
+  instructions: Audit code changes against README.md and docs/. Update command tables,
+    add clear examples, and draft clean GitHub issue/PR templates and release notes.

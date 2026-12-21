@@ -1,20 +1,47 @@
 default_model: "gemma-4-26b"
-
 search_paths:
   - "~/.litert-lm/models"
   - "~/.litert-lm"
-
 models:
   gemma-4-26b:
-    display_name: "Gemma 4 26B (LiteRT GPU)"
+    display_name: "Gemma 4 26B A4B (Flagship MoE)"
+    hf_repo: "litert-community/gemma-4-26B-A4B-it-litert-lm"
     match_pattern: "*gemma*26b*.litertlm"
-    backend: "gpu"
-    enable_speculative_decoding: false
-    notes: "Primary reasoning, coding & multi-agent orchestration (~16GB RAM)."
-
-  qwen-3.8-27b:
-    display_name: "Qwen 3.8 27B (LiteRT GPU)"
-    match_pattern: "*qwen*27b*.litertlm"
-    backend: "gpu"
-    enable_speculative_decoding: false
-    notes: "Alternative 27B model for deep code generation & structured planning."
+    min_ram_gb: 24
+    est_size_gb: 16.0
+    notes: "Recommended default for 32GB M4: fast MoE coding & multi-agent orchestration."
+  gemma-4-31b:
+    display_name: "Gemma 4 31B Dense (Deep Reasoning)"
+    hf_repo: "litert-community/gemma-4-31B-it-litert-lm"
+    match_pattern: "*gemma*31b*.litertlm"
+    min_ram_gb: 32
+    est_size_gb: 18.5
+    notes: "Max reasoning depth for architecture, security audits & strategy (32GB+ RAM)."
+  qwen-4-35b:
+    display_name: "Qwen 4 35B-A3B (1M Context + Tools)"
+    hf_repo: "litert-community/Qwen4-35B-A3B"
+    match_pattern: "*qwen*35b*.litertlm"
+    min_ram_gb: 24
+    est_size_gb: 18.0
+    notes: "High-throughput MoE coder & long-context repo analyzer (24GB+ RAM)."
+  gemma-4-12b:
+    display_name: "Gemma 4 12B (Balanced Speed)"
+    hf_repo: "litert-community/gemma-4-12B-it-litert-lm"
+    match_pattern: "*gemma*12b*.litertlm"
+    min_ram_gb: 16
+    est_size_gb: 7.2
+    notes: "Fast everyday coding & content generation (16GB+ RAM)."
+  gemma-4-e4b:
+    display_name: "Gemma 4 E4B (Ultra-Fast Comms)"
+    hf_repo: "litert-community/gemma-4-E4B-it-litert-lm"
+    match_pattern: "*gemma*e4b*.litertlm"
+    min_ram_gb: 8
+    est_size_gb: 4.5
+    notes: "Instant email/message drafts & quick branch reviews (8GB+ RAM)."
+  qwen-3.5-9b:
+    display_name: "Qwen 3.5 9B (Lightweight Coder)"
+    hf_repo: "litert-community/Qwen3.5-9B"
+    match_pattern: "*qwen*9b*.litertlm"
+    min_ram_gb: 16
+    est_size_gb: 5.5
+    notes: "Compact, fast code & script assistant (16GB+ RAM)."

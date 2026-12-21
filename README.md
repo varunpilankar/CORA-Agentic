@@ -1,50 +1,58 @@
 # CORA-Agentic
 
-**CORA (Central Orchestration & Role Architecture)** is a 100% local, open-source multi-agent orchestrator built for early-stage startup founders and lean engineering teams. Powered by **Google Antigravity** and **LiteRT**, CORA runs open-weights models (**Gemma 4 26B**, **Qwen 3.8 27B**, or any `.litertlm` model) locally on Apple Silicon unified memory while dynamically switching projects, Git branches, models, and specialized sub-agent teams.
+CORA (Central Orchestration & Role Architecture) is a 100% local, open-source multi-agent orchestrator built for early-stage startup founders and lean engineering teams. Powered by Google Antigravity and LiteRT, CORA runs open-weights models (Gemma 4 26B / 31B / 12B / E4B, Qwen 4 35B-A3B, Qwen 3.5 9B, or any .litertlm model) locally on Apple Silicon unified memory while dynamically switching projects, Git branches, models, and specialized sub-agent teams.
 
-## Core Capabilities
-1. **Hot-Swappable Local Models (`/model`)**: Auto-discovers `.litertlm` weights in `~/.litert-lm/` and switches cleanly between **Gemma 4 26B**, **Qwen 3.8 27B**, or future models without duplicating weights on disk.
-2. **Modular Role Profiles (`/role` & `/new-profile`)**: Drop a YAML file into `config/profiles/` (or run `/new-profile` interactively) to switch roles, plugins, workspace skills, and sub-agent rosters on the fly.
-3. **Live Workspace & Branch Switching (`/project`, `/branch`)**: Automatically detects local Git repositories, displays live branch and working-tree status (`✓` clean vs `*` uncommitted changes), and switches branches in place.
-4. **Permissive Execution + Automatic Rollback (`/undo`)**: Creates a dual-layer checkpoint (`git stash create` ref + compressed `.tar.gz` workspace snapshot + JSONL audit log) before every task so you can revert any change in one command.
-
-## Included Startup Role Profiles
-- **`cf_web`**: Full-stack Cloudflare Workers, D1 SQL, Wrangler, and 60fps frontend engineering.
-- **`tech_content`**: Technical blog writer, Substack/LinkedIn/Reddit distributor, and code-accuracy editor.
-- **`wp_security`**: WordPress security auditor, Cloudflare Edge/WAF re-architect, and remediation ops.
-- **`startup_strategy`**: Business model designer, unit economics analyst, SOP & template architect.
-- **`growth_marketing`**: Market trend analyst, multi-channel campaign planner, and funnel optimizer.
+## Key Capabilities
+- 1-Key Number Selection Everywhere: Every interactive menu (/model, /role, /project, /branch, /session, /undo, /git) supports instant numeric selection (1, 2, 3...) as well as inline arguments (e.g., /role 2 or /project ~/my-app).
+- Adaptive Hardware Auto-Tuning & Trusted Model Installer (/model): Automatically detects your chip and RAM, selects the safest default model and GPU/CPU backend, tunes speculative decoding and context turns to available memory, installs missing CLI dependencies (huggingface_hub), streams download progress, and auto-registers configs.
+- Local-First Workspace & Git Lifecycle (/project, /git, /branch): Binds to your active terminal directory (pwd), checks Git initialization & remote origin status, and helps initialize repos, switch branches, or push/publish to GitHub (gh repo create).
+- 7 Built-In Startup Role Profiles (/role, /new-profile):
+  - cf_web: Cloudflare Workers, D1 SQL, Wrangler & 60fps frontend engineering.
+  - tech_content: Technical blogs, Substack articles, LinkedIn posts & Reddit threads.
+  - wp_security: WordPress attack hardening, Cloudflare Edge/WAF re-architecture & remediation.
+  - startup_strategy: Business models, unit economics, SOPs, templates & competitive moats.
+  - growth_marketing: Trend intelligence, ICP positioning & multi-channel campaign planning.
+  - cora_dev: Self-improving maintainer team for CORA-Agentic features, CLI UX & docs.
+  - founder_comms: Iterative email, client, vendor, partner & banker message refiner (clean copy-paste prose output).
+- Session Continuity & Transcripts (/session, /logs): Resume previous project sessions with full turn context or start fresh anytime.
+- Permissive Execution + Instant Rollback (/undo): Captures a git stash create object + .tar.gz snapshot + JSONL audit log before every task.
+- Config Auto-Cleanup (/cleanup): Archives and prunes missing models, broken repo paths, duplicate skills, and orphaned LiteRT caches.
 
 ## Quickstart (macOS / Apple Silicon)
 
-1. **Clone & Install**
-   git clone https://github.com<your-username>/CORA-Agentic.git
+1. Clone & Install:
+   git clone https://github.com
    cd CORA-Agentic
    python3 -m venv .venv && source .venv/bin/activate
-   pip install -e .
+   pip install --no-build-isolation -e .
 
-2. **Add Local Models**
-   Place `.litertlm` model packages inside `~/.litert-lm/models/`:
-   - `~/.litert-lm/models/gemma4-26b/model.litertlm`
-   - `~/.litert-lm/models/qwen3.8-27b/model.litertlm`
-
-3. **Run CORA**
+2. Launch from Any Project Folder:
+   cd ~/your-startup-project
    cora
 
-## Slash Commands Reference
-| Command | Action |
-| :--- | :--- |
-| `/model` | List and switch between local LiteRT models (`gemma-4-26b`, `qwen-3.8-27b`, etc.) |
-| `/role` | Switch between startup role profiles or spin up a temporary custom team |
-| `/new-profile` | Interactively create and save a new permanent YAML role profile |
-| `/project` | Switch active repository (`~/niaasystems`, `~/terminal-app`, etc.) |
-| `/branch` | View, checkout, or create a new Git branch (`new:<branch-name>`) |
-| `/undo` | Inspect snapshots and roll back workspace files to a prior checkpoint |
-| `/reload` | Hot-reload edited YAML profiles or newly downloaded models |
-| `audit` | Run a read-only audit and save a Markdown report to `~/.cora-vault/` |
+On first launch (or via /model), pick any hardware-recommended .litertlm model by number (1, 2, 3...)—CORA handles downloading, dependency installation, and configuration automatically.
 
-## Safety Vault & Logs
-All backups, daily audit reports, and structured operation logs (`*.jsonl`) are stored outside your project repositories in `~/.cora-vault/<project-name>/` to keep your Git history clean.
+## Complete Command Reference
+
+| Command | Usage & Behavior |
+| :--- | :--- |
+| /project | Pick # (0 for current pwd, 1..N for local folders, manual path, or clone) |
+| /git | Pick # to git init, push to current/new branch, or create a GitHub repo |
+| /branch | Pick # to checkout an existing branch or create a new branch |
+| /role | Pick # to switch among the 7 startup profiles or create a custom team |
+| /new-profile | Interactively generate and save a new permanent YAML profile |
+| /model | View hardware fit, switch ready models by #, or download & auto-configure new ones |
+| /draft | Multi-line input mode (end with END) for pasting long emails or specs |
+| /session | Pick # to resume a saved project session or start a fresh session |
+| /logs | Render the current session's Markdown transcript in the terminal |
+| /undo | Pick # to roll back workspace files to any prior checkpoint |
+| /cleanup | Archive and clean orphaned configs, missing repo paths, and stale LiteRT caches |
+| /reload | Hot-reload edited YAML profiles or newly downloaded models |
+| audit | Run a read-only technical/operational audit and save a Markdown report |
+| review | Run a read-only pre-commit diff & security review before pushing |
+
+## Architecture & Safety Vault
+All snapshots, daily audit/review reports, session transcripts, and structured operation logs (*.jsonl) live outside your project repositories in ~/.cora-vault/<project-name>/ to keep your Git history clean.
 
 ## License
 MIT

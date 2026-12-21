@@ -7,20 +7,53 @@ from rich.panel import Panel
 
 console = Console()
 
-def get_git_badge(repo_path: str) -> tuple[str, str, bool]:
-    if not os.path.isdir(os.path.join(repo_path, ".git")):
-        return "no-git", "[dim]no-git[/dim]", False
+def get_git_status_info(repo_path: str) -> dict:
+    is_git = os.path.isdir(os.path.join(repo_path, ".git"))
+    if not is_git:
+        return {
+            "is_git": False,
+            "has_remote": False,
+            "remote_url": "",
+            "branch": "no-git",
+            "dirty": False,
+            "badge": "[bold red]no-git[/bold red]",
+        }
     try:
         branch = subprocess.run(
             ["git", "branch", "--show-current"], cwd=repo_path, capture_output=True, text=True, check=True
-        ).stdout.strip() or "detached"
+        ).stdout.strip() or "main"
         dirty = bool(
             subprocess.run(["git", "status", "--porcelain"], cwd=repo_path, capture_output=True, text=True, check=True).stdout.strip()
         )
-        badge = f"[bold yellow]{branch} *[/bold yellow]" if dirty else f"[bold green]{branch} ✓[/bold green]"
-        return branch, badge, dirty
+        remote_url = subprocess.run(
+            ["git", "remote", "get-url", "origin"], cwd=repo_path, capture_output=True, text=True
+        ).stdout.strip()
+        has_remote = bool(remote_url)
+        remote_tag = " [cyan]⇄ origin[/cyan]" if has_remote else " [dim](local-only)[/dim]"
+        state_icon = "*" if dirty else "✓"
+        color = "yellow" if dirty else "green"
+        badge = f"[bold {color}]{branch} {state_icon}[/bold {color}]{remote_tag}"
+        return {
+            "is_git": True,
+            "has_remote": has_remote,
+            "remote_url": remote_url,
+            "branch": branch,
+            "dirty": dirty,
+            "badge": badge,
+        }
     except Exception:
-        return "unknown", "[bold red]unknown[/bold red]", False
+        return {
+            "is_git": True,
+            "has_remote": False,
+            "remote_url": "",
+            "branch": "unknown",
+            "dirty": False,
+            "badge": "[bold red]git-err[/bold red]",
+        }
+
+def get_git_badge(repo_path: str) -> tuple[str, str, bool]:
+    info = get_git_status_info(repo_path)
+    return info["branch"], info["badge"], info["dirty"]
 
 def build_audit_prompt(repo_path: str, branch: str, role_name: str) -> str:
     return (
@@ -31,12 +64,26 @@ def build_audit_prompt(repo_path: str, branch: str, role_name: str) -> str:
         "Followed by the top 3 immediate action items."
     )
 
-def save_report(repo_path: str, branch: str, role_key: str, content: str) -> str:
+def build_review_prompt(repo_path: str, branch: str, role_name: str) -> str:
+    return (
+        f"Run a READ-ONLY pre-commit code & security review on branch '{branch}' in '{repo_path}' (Role: {role_name}):\n"
+        "1. Run git branch --show-current, git status --short, and git diff --stat (plus git diff on modified files).\n"
+        "2. Check changes for security regressions, exposed secrets, or breaking changes.\n"
+        "3. Do NOT commit or push yet. Summarize your review strictly as:\n\n"
+        f"### Pre-Commit Review (Branch: {branch})\n"
+        "| File | Change Type | Security & Quality Check | Risk Level | Notes |\n"
+        "| :--- | :--- | :--- | :--- | :--- |\n\n"
+        "### Readiness Verdict\n"
+        f"- **Branch Verified:** {branch}\n"
+        "- **Recommendation:** Ready to commit / Needs fixes first"
+    )
+
+def save_report(repo_path: str, branch: str, role_key: str, content: str, kind: str = "audit") -> str:
     today = datetime.date.today().isoformat()
     reports_dir = os.path.join(os.path.expanduser("~/.cora-vault"), os.path.basename(repo_path), "reports")
     os.makedirs(reports_dir, exist_ok=True)
-    path = os.path.join(reports_dir, f"{today}-{branch}-{role_key}.md")
+    path = os.path.join(reports_dir, f"{today}-{branch}-{role_key}-{kind}.md")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(f"# CORA Audit Report ({today} | Branch: {branch} | Role: {role_key})\n\n{content.strip()}\n")
-    console.print(Panel(Markdown(content), title=f"[bold magenta]Saved Report → {path}[/bold magenta]", border_style="magenta"))
+        f.write(f"# CORA {kind.title()} Report ({today} | Branch: {branch} | Role: {role_key})\n\n{content.strip()}\n")
+    console.print(Panel(Markdown(content), title=f"[bold magenta]Saved {kind.title()} Report → {path}[/bold magenta]", border_style="magenta"))
     return path
