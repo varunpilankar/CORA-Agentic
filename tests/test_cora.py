@@ -1,0 +1,43 @@
+import tempfile
+from pathlib import Path
+from cora.auditor import get_git_status_info
+from cora.engine import discover_models, get_hardware_specs, load_all_profiles, pick_best_default_model
+from cora.vault import SessionManager, create_checkpoint, rollback_checkpoint
+
+def test_profiles_load():
+    profiles = load_all_profiles()
+    assert len(profiles) >= 7
+    assert "cf_web" in profiles
+    assert "cora_dev" in profiles
+    assert profiles["founder_comms"]["output_mode"] == "prose"
+
+def test_hardware_and_models():
+    hw = get_hardware_specs()
+    assert hw["ram_gb"] > 0
+    assert hw["backend"] in ("gpu", "cpu")
+    models = discover_models()
+    assert "gemma-4-26b" in models
+    best = pick_best_default_model(models, hw)
+    assert best in models
+
+def test_git_status_non_git():
+    with tempfile.TemporaryDirectory() as tmp:
+        info = get_git_status_info(tmp)
+        assert info["is_git"] is False
+        assert info["branch"] == "no-git"
+
+def test_vault_checkpoint_and_rollback():
+    with tempfile.TemporaryDirectory() as tmp:
+        sample = Path(tmp) / "hello.txt"
+        sample.write_text("v1", encoding="utf-8")
+        snap = create_checkpoint(tmp, "unit-test")
+        sample.write_text("v2-broken", encoding="utf-8")
+        ok, _ = rollback_checkpoint(tmp, snap["timestamp"])
+        assert ok is True
+        assert sample.read_text(encoding="utf-8") == "v1"
+
+def test_session_manager():
+    with tempfile.TemporaryDirectory() as tmp:
+        sm = SessionManager(tmp)
+        sm.record_turn("main", "cora_dev", "gemma-4-26b", "test prompt", "test response", "20260101-000000")
+        assert "test prompt" in sm.build_resume_context()

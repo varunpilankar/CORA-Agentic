@@ -5,14 +5,23 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cora-agentic"
 version = "0.1.0"
-description = "Local Multi-Agent Startup Orchestrator powered by LiteRT, Gemma 4, and Qwen 3.8"
+description = "Local Multi-Agent Startup Orchestrator powered by LiteRT, Gemma 4, and Qwen 4"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
-dependencies = [
-    "pyyaml>=6.0",
-    "rich>=13.7.0",
+authors = [
+    {name = "NIAA SYSTEMS"}
 ]
+maintainers = [
+    {name = "NIAA SYSTEMS"}
+]
+dependencies = [
+    "pyyaml>=6.0,<7.0",
+    "rich>=13.7.0,<15.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
 
 [project.scripts]
 cora = "cora.cli:main"

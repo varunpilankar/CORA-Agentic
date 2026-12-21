@@ -56,3 +56,6 @@ All snapshots, daily audit/review reports, session transcripts, and structured o
 
 ## License
 MIT
+
+## Maintainers & License
+Built and maintained by **NIAA SYSTEMS**. Released under the MIT License.
