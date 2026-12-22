@@ -91,6 +91,7 @@ async def menu_ask(prompt_text: str, default: str = "") -> str:
     """Collision-safe async sub-menu prompt with live /back & /exit autocomplete."""
     def_hint = f" [default: {default}]" if default != "" else ""
     label = HTML(f"<b><ansibrightcyan>{prompt_text}</ansibrightcyan></b><ansibrightwhite>{def_hint}</ansibrightwhite> <ansiyellow>(/back, /exit)</ansiyellow>: ")
+    sys.stdout.flush()
     try:
         ans = (await _pt_session.prompt_async(label, completer=_MENU_COMPLETER, complete_while_typing=True, style=_PT_STYLE)).strip()
     except (KeyboardInterrupt, EOFError):
@@ -943,19 +944,31 @@ async def run_cli():
 
                         # 10. Undo / Rollback
                         if parsed_cmd == "/undo":
-                            snaps = list_checkpoints(active_repo)[:8]
+                            snaps = list_checkpoints(active_repo)[:10]
+                            vault_snap_dir = os.path.expanduser(f"~/.cora-vault/{proj}/snapshots")
                             if not snaps:
-                                console.print("[yellow]No checkpoints found.[/yellow]")
+                                console.print(f"[bold bright_yellow]No backup snapshots found yet in {vault_snap_dir}.[/bold bright_yellow]")
+                                console.print("[bright_white]Snapshots are created automatically whenever you run a code/file task (audit & review are read-only).[/bright_white]")
                                 continue
-                            t = Table(title=f"Backup Checkpoints ({proj})", box=box.ROUNDED)
-                            t.add_column("#", style="cyan", width=4)
-                            t.add_column("Timestamp", style="bold white")
-                            t.add_column("Branch", style="green")
-                            t.add_column("Reason", style="dim")
+                            tbl = Table(
+                                title=f"[bold bright_cyan]🛡 Backup Snapshots ({proj})[/bold bright_cyan]",
+                                caption=f"[bright_white]Vault Location: {vault_snap_dir}[/bright_white]",
+                                box=box.ROUNDED,
+                                border_style="bright_cyan",
+                            )
+                            tbl.add_column("#", style="bold bright_cyan", width=4)
+                            tbl.add_column("Snapshot ID / Timestamp", style="bold bright_white")
+                            tbl.add_column("Branch", style="bold bright_green")
+                            tbl.add_column("Archive", style="bold bright_yellow")
+                            tbl.add_column("Task / Reason", style="bright_white")
                             for idx, s in enumerate(snaps, 1):
-                                t.add_row(str(idx), s["timestamp"], s["branch"], s["reason"])
-                            console.print(t)
-                            sel = await menu_ask("Select # to restore", default="1")
+                                ts_id = s.get("timestamp", "unknown")
+                                tar_p = os.path.join(vault_snap_dir, ts_id, "snapshot.tar.gz")
+                                sz_kb = f"{os.path.getsize(tar_p) / 1024:.1f} KB" if os.path.exists(tar_p) else "git-only"
+                                tbl.add_row(str(idx), ts_id, s.get("branch", "-"), sz_kb, s.get("reason", "-"))
+                            console.print(tbl)
+                            sys.stdout.flush()
+                            sel = parsed_arg if parsed_arg else await menu_ask("Select # to restore", default="1")
                             picked_snap = resolve_indexed_choice(sel, snaps, lambda x: x["timestamp"])
                             if picked_snap:
                                 ok, msg = rollback_checkpoint(active_repo, picked_snap["timestamp"])
