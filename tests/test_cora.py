@@ -109,3 +109,10 @@ def test_batch_queue_and_report():
         rep = rpath.read_text(encoding="utf-8")
         assert "Selective Rollback Tracker" in rep
         assert "20261222-050000" in rep
+
+def test_no_unawaited_menu_ask():
+    from pathlib import Path
+    import re
+    src = Path("src/cora/cli.py").read_text(encoding="utf-8")
+    unawaited = re.findall(r"(?<!async def )(?<!await )\bmenu_ask\(", src)
+    assert unawaited == [], f"Found unawaited menu_ask calls: {unawaited}"

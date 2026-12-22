@@ -1,4 +1,3 @@
-import re
 import datetime
 import os
 import subprocess
@@ -130,13 +129,14 @@ def bump_semver_release(level: str = "patch", summary_note: str = "") -> tuple[s
     init_file.write_text(f'__version__ = "{new_ver}"\n', encoding="utf-8")
     updated_files.append("src/cora/__init__.py")
 
-    pyp_file = ROOT_DIR / "pyproject.toml"
-    pyp_file.write_text(re.sub(r'version\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"', f'version = "{new_ver}"', pyp_file.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+    pyp = ROOT_DIR / "pyproject.toml"
+    pyp.write_text(pyp.read_text(encoding="utf-8").replace(f'version = "{cur_ver}"', f'version = "{new_ver}"'), encoding="utf-8")
     updated_files.append("pyproject.toml")
 
-    readme_file = ROOT_DIR / "README.md"
-    if readme_file.exists():
-        readme_file.write_text(re.sub(r"`v[0-9]+\.[0-9]+\.[0-9]+`", f"`v{new_ver}`", readme_file.read_text(encoding="utf-8")), encoding="utf-8")
+    readme = ROOT_DIR / "README.md"
+    if readme.exists():
+        rtext = readme.read_text(encoding="utf-8").replace(f"`v{cur_ver}`", f"`v{new_ver}`")
+        readme.write_text(rtext, encoding="utf-8")
         updated_files.append("README.md")
 
     changelog = ROOT_DIR / "CHANGELOG.md"
@@ -147,9 +147,9 @@ def bump_semver_release(level: str = "patch", summary_note: str = "") -> tuple[s
     entry = f"## [{new_ver}] - {today}\n### Changed\n{note_line}{commits}\n\n"
     if changelog.exists():
         ctext = changelog.read_text(encoding="utf-8")
-        ver_marker = f"## [{cur_ver}]"
-        if ver_marker in ctext:
-            ctext = ctext.replace(ver_marker, entry + ver_marker, 1)
+        marker = f"## [{cur_ver}]"
+        if marker in ctext:
+            ctext = ctext.replace(marker, entry + marker, 1)
         else:
             ctext += "\n" + entry
         changelog.write_text(ctext, encoding="utf-8")

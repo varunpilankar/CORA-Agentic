@@ -6,11 +6,7 @@ import glob
 import os
 import subprocess
 import time
-try:
-    from google.antigravity import Agent, types
-except ImportError:
-    Agent = None
-    types = None
+from google.antigravity import Agent, types
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.formatted_text import HTML
@@ -273,31 +269,6 @@ async def handle_git_workflow(repo_path: str, ask_first: bool = False, bot=None)
     else:
         subprocess.run(["git", "push", "-u", "origin", info["branch"]], cwd=repo_path)
 
-def render_resumed_history(session: SessionManager, max_items: int = 5):
-    """Displays a visual recap of past turns whenever a session is resumed."""
-    turns = session.data.get("turns", [])
-    if not turns:
-        return
-    lines = []
-    for idx, turn in enumerate(turns[-max_items:], max(1, len(turns) - max_items + 1)):
-        p_short = turn["prompt"].replace("\n", " ").strip()[:85]
-        r_short = turn["response"].replace("\n", " ").strip()[:110]
-        lines.append(
-            f"[bold bright_cyan]T-{idx:02d}[/bold bright_cyan] [bright_white][{turn['time']}][/bright_white] "
-            f"[bold bright_magenta]{turn['role']}[/bold bright_magenta] @ [bright_green]{turn['branch']}[/bright_green]\n"
-            f"  [bold bright_white]Prompt:[/bold bright_white] {p_short}\n"
-            f"  [dim]Result:[/dim] [bright_white]{r_short}...[/bright_white]"
-        )
-    console.print(
-        Panel(
-            "\n\n".join(lines),
-            title=f"[bold bright_cyan]↺ Resumed Session History ({session.session_id} • {len(turns)} total turn(s))[/bold bright_cyan]",
-            subtitle="[dim]Full transcript: /logs • Switch session: /session[/dim]",
-            border_style="cyan",
-            padding=(0, 1),
-        )
-    )
-
 def select_or_resume_session(repo_path: str) -> SessionManager:
     existing = list_sessions(repo_path)
     if existing:
@@ -327,7 +298,6 @@ def render_panel(
     role_name: str,
     sub_names: list[str],
     active_sub: str,
-    used_subs: set[str] | None,
     tool_count: int,
     log: list[str],
     text: str,
@@ -337,13 +307,11 @@ def render_panel(
     finished_at: str = "",
     exec_mode: str = "WRITE + VAULT",
     in_tokens: int = 0,
-    tool_tokens: int = 0,
-    task_preview: str = "",
 ) -> Panel:
     snaps = list_checkpoints(repo)
     latest_snap = f"#{snaps[0]['timestamp'][-6:]}" if snaps else "armed"
     git_now = get_git_status_info(repo)
-    out_tokens = (max(1, len(text) // 4) if text.strip() else 0) + tool_tokens
+    out_tokens = max(1, len(text) // 4) if text.strip() else 0
     total_tokens = in_tokens + out_tokens
     tok_per_sec = (out_tokens / elapsed) if (elapsed > 0.15 and out_tokens > 0) else 0.0
 
@@ -356,21 +324,19 @@ def render_panel(
             else "[bold black on bright_yellow] ✍ WRITE + VAULT [/bold black on bright_yellow]"
         )
     )
-    prompt_banner = f"[bold bright_cyan]Task Prompt:[/bold bright_cyan] [bright_white]{task_preview}[/bright_white]\n" if task_preview else ""
 
     if done:
         out_block = Markdown(text) if text.strip() else Text.from_markup("[dim]No text output returned.[/dim]")
         time_span = f"{started_at} → {finished_at}" if started_at and finished_at else f"{elapsed:.1f}s"
         footer = (
             f"[bold bright_green]✓ {task_id}[/bold bright_green] • [bold]{exec_mode}[/bold] • "
-            f"[bright_white]{time_span} ({elapsed:.1f}s)[/bright_white] • "
-            f"[bright_cyan]~{in_tokens} in + ~{out_tokens} gen = ~{total_tokens} tok[/bright_cyan] ([bright_green]{tok_per_sec:.1f} tok/s[/bright_green]) • "
-            f"[bright_magenta]Agents: {', '.join(sorted(used_subs)) if used_subs else role_name}[/bright_magenta] • [bright_yellow]{tool_count} tool(s)[/bright_yellow] • [bright_white]Vault {latest_snap}[/bright_white]"
+            f"[dim]{time_span} ({elapsed:.1f}s)[/dim] • "
+            f"[bright_cyan]~{in_tokens} in + ~{out_tokens} out = ~{total_tokens} tok[/bright_cyan] ([bright_green]{tok_per_sec:.1f} tok/s[/bright_green]) • "
+            f"[bright_yellow]{tool_count} tool(s)[/bright_yellow] • [dim]Vault {latest_snap}[/dim]"
         )
-        body_items = [Text.from_markup(prompt_banner.rstrip()), out_block] if prompt_banner else [out_block]
         return Panel(
-            Group(*body_items),
-            title=f"[bold bright_green]✓ {task_id} • {os.path.basename(repo)} ({git_now['badge']}) • {role_name}[/bold bright_green] [bright_white][{finished_at}][/bright_white]",
+            out_block,
+            title=f"[bold bright_green]✓ {task_id} • {os.path.basename(repo)} ({git_now['badge']}) • {role_name}[/bold bright_green] [dim][{finished_at}][/dim]",
             subtitle=footer,
             border_style="green",
             padding=(1, 2),
@@ -380,19 +346,14 @@ def render_panel(
     top_split.add_column(ratio=3)
     top_split.add_column(ratio=2)
 
-    seen = used_subs or set()
-    pills = []
-    for s in sub_names:
-        if s == active_sub:
-            pills.append(f"[bold black on bright_green] ⚡ {s} (LIVE) [/bold black on bright_green]")
-        elif s in seen:
-            pills.append(f"[bold bright_cyan]✓ {s}[/bold bright_cyan]")
-        else:
-            pills.append(f"[dim]• {s}[/dim]")
+    pills = [
+        f"[bold black on bright_green] ⚡ {s} [/bold black on bright_green]" if s == active_sub else f"[dim]• {s}[/dim]"
+        for s in sub_names
+    ]
     roster_line = "  ".join(pills) if pills else f"[cyan]{role_name}[/cyan]"
 
     trace_lines = [f"[bold]Roster:[/bold] {roster_line}   [bold]Mode:[/bold] {mode_badge}", ""]
-    trace_lines.extend(log[-5:] if log else ["[bright_white]• Dispatching task & monitoring tool calls...[/bright_white]"])
+    trace_lines.extend(log[-5:] if log else ["[dim]• Dispatching task & monitoring tool calls...[/dim]"])
     trace_panel = Panel(
         Text.from_markup("\n".join(trace_lines)),
         title="[bold bright_cyan]⚡ Live Agent & Tool Pipeline[/bold bright_cyan]",
@@ -404,8 +365,8 @@ def render_panel(
         Text.from_markup(
             f"[bold]Workspace:[/bold] {os.path.basename(repo)} ({git_now['badge']})\n"
             f"[bold]Vault:[/bold]     [bright_green]{latest_snap}[/bright_green]  |  [bold]Tools:[/bold] [bold bright_yellow]{tool_count}[/bold bright_yellow]\n"
-            f"[bold]Tokens:[/bold]    [bright_cyan]~{in_tokens} in / ~{out_tokens} gen[/bright_cyan] ([bold bright_green]{tok_per_sec:.1f} tok/s[/bold bright_green])\n"
-            f"[bold]Started:[/bold]   [bright_white]{started_at}[/bright_white]  |  [bold]Elapsed:[/bold] {elapsed:.1f}s"
+            f"[bold]Tokens:[/bold]    [bright_cyan]~{in_tokens} in / ~{out_tokens} out[/bright_cyan] ([bold bright_green]{tok_per_sec:.1f} tok/s[/bold bright_green])\n"
+            f"[bold]Started:[/bold]   [dim]{started_at}[/dim]  |  [bold]Elapsed:[/bold] {elapsed:.1f}s"
         ),
         title="[bold bright_magenta]🛡 Live Telemetry & Vault[/bold bright_magenta]",
         border_style="magenta",
@@ -415,9 +376,8 @@ def render_panel(
 
     spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(elapsed * 8) % 10]
     out_block = Markdown(text) if text.strip() else Text.from_markup(f"[bold bright_yellow]{spin} {model_name} ({role_name}) working in {exec_mode} mode... ({elapsed:.1f}s)[/bold bright_yellow]")
-    live_items = [top_split, Text.from_markup(prompt_banner.rstrip()), out_block] if prompt_banner else [top_split, out_block]
     return Panel(
-        Group(*live_items),
+        Group(top_split, out_block),
         title=f"[bold bright_yellow]{spin} {task_id} • {role_name} • {exec_mode} • Started {started_at} — LIVE ({elapsed:.1f}s)[/bold bright_yellow]",
         border_style="yellow",
         padding=(0, 1),
@@ -434,24 +394,19 @@ async def stream_response(
     log: list[str],
     sub_names: list[str] | None = None,
     exec_mode: str = "WRITE + VAULT",
-    user_task: str = "",
 ) -> str:
     global active_live
     subs = sub_names or []
     active_sub = subs[0] if subs else ""
-    used_subs: set[str] = {active_sub} if active_sub else set()
     tool_count = 0
-    tool_tokens = 0
     full_text = ""
     in_tokens = max(1, len(prompt) // 4)
-    raw_preview = (user_task or prompt.split("Task:\n")[-1]).strip().replace("\n", " ")
-    task_preview = raw_preview[:130] + ("..." if len(raw_preview) > 130 else "")
     start = time.monotonic()
-    started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    started_at = datetime.datetime.now().strftime("%H:%M:%S")
     stop_hb = asyncio.Event()
 
     with Live(
-        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview),
+        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens),
         console=console,
         refresh_per_second=10,
     ) as live:
@@ -459,7 +414,7 @@ async def stream_response(
 
         async def heartbeat():
             while not stop_hb.is_set():
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens))
                 await asyncio.sleep(0.12)
 
         hb = asyncio.create_task(heartbeat())
@@ -470,11 +425,8 @@ async def stream_response(
                 if isinstance(item, str):
                     full_text += item
                     for s in subs:
-                        if s in item and s != active_sub:
+                        if s in item:
                             active_sub = s
-                            used_subs.add(s)
-                            t_stamp = datetime.datetime.now().strftime("%H:%M:%S")
-                            log.append(f"[bright_white][{t_stamp}][/bright_white] [bold bright_magenta]↳ Delegated to {s}[/bold bright_magenta]")
                 else:
                     cls_name = type(item).__name__
                     delta = getattr(item, "text", None) or getattr(item, "delta", None)
@@ -493,17 +445,15 @@ async def stream_response(
                         if tname:
                             tool_count += 1
                             args = getattr(data, "args", None) or getattr(item, "args", None) or getattr(item, "arguments", {}) or {}
-                            tool_tokens += max(8, (len(str(tname)) + len(str(args))) // 4)
                             for s in subs:
                                 if s in str(args) or s in str(tname):
                                     active_sub = s
-                                    used_subs.add(s)
                             log_event(repo, "TOOL_CALL", {"tool": tname, "args": str(args)[:200]})
                             t_stamp = datetime.datetime.now().strftime("%H:%M:%S")
-                            line = f"[bright_white][{t_stamp}][/bright_white] [bold bright_yellow]⚡ {tname}[/bold bright_yellow] → [bright_cyan]{str(args)[:55]}[/bright_cyan]"
+                            line = f"[dim][{t_stamp}][/dim] [bold bright_yellow]⚡ {tname}[/bold bright_yellow] → [bright_cyan]{str(args)[:55]}[/bright_cyan]"
                             if not log or log[-1] != line:
                                 log.append(line)
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens))
         except (KeyboardInterrupt, asyncio.CancelledError):
             full_text += "\n\n*[Interrupted]*"
         except Exception as err:
@@ -513,8 +463,8 @@ async def stream_response(
             await hb
             active_live = None
         total_elapsed = time.monotonic() - start
-        finished_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens, tool_tokens, task_preview))
+        finished_at = datetime.datetime.now().strftime("%H:%M:%S")
+        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens))
     return full_text
 
 async def run_cli():
@@ -590,8 +540,6 @@ async def run_cli():
 
         console.clear()
         render_hud_dashboard(active_repo, git_info, session, profile, active_role_key, sub_names, model_info, active_model_key, hw)
-        if session.data.get("turns") and task_counter == len(session.data["turns"]):
-            render_resumed_history(session)
 
         async with Agent(cfg) as bot:
             while True:
@@ -607,7 +555,7 @@ async def run_cli():
                         f"| Model: <b><ansibrightcyan>{active_model_key}</ansibrightcyan></b> "
                         f"| <ansibrightyellow>/help</ansibrightyellow> • /role • /project • /release • /exit "
                     )
-                    now_hms = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    now_hms = datetime.datetime.now().strftime("%H:%M:%S")
                     p_html = f"\n<ansibrightwhite>[{now_hms}]</ansibrightwhite> <b><ansibrightcyan>{proj}</ansibrightcyan></b> [<ansibrightmagenta>{active_role_key}</ansibrightmagenta>] <b><ansibrightgreen>❯</ansibrightgreen></b> "
                     raw_cmd = await smart_prompt_input(p_html, prose_mode=is_prose, toolbar_html=tb_html)
                 except (KeyboardInterrupt, EOFError):
@@ -919,7 +867,6 @@ async def run_cli():
                                 session = SessionManager(active_repo, session_id=picked_s["session_id"]) if picked_s else SessionManager(active_repo)
                             task_counter = len(session.data["turns"])
                             console.print(f"[bold green]✓ Active session: {session.session_id}[/bold green]")
-                            render_resumed_history(session)
                             continue
 
                         # 8. View Session Transcript
@@ -1172,15 +1119,15 @@ async def run_cli():
                         # 13. Read-Only Audit
                         if parsed_cmd == "audit":
                             out = await stream_response(bot, build_audit_prompt(active_repo, branch, profile["name"]), "AUDIT", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names, exec_mode="READ-ONLY")
-                            session.record_turn(branch, active_role_key, active_model_key, "audit", out, "read-only")
                             save_report(active_repo, branch, active_role_key, out, kind="audit")
+                            session.record_turn(branch, active_role_key, active_model_key, "audit", out, "read-only")
                             continue
 
                         # 14. Read-Only Pre-Commit Review
                         if parsed_cmd == "review":
                             out = await stream_response(bot, build_review_prompt(active_repo, branch, profile["name"]), "REVIEW", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names, exec_mode="READ-ONLY")
-                            session.record_turn(branch, active_role_key, active_model_key, "review", out, "read-only")
                             save_report(active_repo, branch, active_role_key, out, kind="review")
+                            session.record_turn(branch, active_role_key, active_model_key, "review", out, "read-only")
                             continue
 
                         # 15. General Task Execution (with smart role-mismatch check)
@@ -1204,7 +1151,7 @@ async def run_cli():
                             f"[WORKSPACE CONTEXT]\nProject: {active_repo} | Branch: {branch} ({'dirty' if dirty else 'clean'})\n"
                             f"Role: {profile['name']} | Skills/Plugins: {skills}\n\nTask:\n{cmd}"
                         )
-                        res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"], sub_names, exec_mode=("PROSE DRAFT" if is_prose else "WRITE + VAULT"), user_task=cmd)
+                        res = await stream_response(bot, full_prompt, tid, active_repo, branch, model_info["display_name"], profile["name"], [f"[dim]• Snapshot {snap['timestamp']} saved[/dim]"], sub_names, exec_mode=("PROSE DRAFT" if is_prose else "WRITE + VAULT"))
                         session.record_turn(branch, active_role_key, active_model_key, cmd, res, snap["timestamp"])
                         log_event(active_repo, "TASK_DONE", {"task_id": tid, "session_id": session.session_id, "prompt": cmd})
 
@@ -1212,7 +1159,7 @@ async def run_cli():
                             await handle_git_workflow(active_repo, ask_first=True, bot=bot)
                         snaps_now = list_checkpoints(active_repo)
                         snap_tag = f"#{snaps_now[0]['timestamp'][-6:]} ({len(snaps_now)} saved)" if snaps_now else "armed"
-                        done_hms = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        done_hms = datetime.datetime.now().strftime("%H:%M:%S")
                         console.rule(f"[dim][{done_hms}] Vault {snap_tag} • Session {session.session_id[-6:]} ({len(session.data['turns'])} turns) • Git {get_git_status_info(active_repo)['badge']}[/dim]")
 
                     except NavJump as jump:
