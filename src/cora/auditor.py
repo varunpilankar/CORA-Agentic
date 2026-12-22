@@ -1,9 +1,8 @@
 import datetime
 import os
 import subprocess
+from pathlib import Path
 from rich.console import Console
-from rich.markdown import Markdown
-from rich.panel import Panel
 
 console = Console()
 
@@ -47,59 +46,43 @@ def get_git_status_info(repo_path: str) -> dict:
         "badge": badge,
     }
 
-
-def get_git_badge(repo_path: str) -> tuple[str, str, bool]:
-    info = get_git_status_info(repo_path)
-    return info["branch"], info["badge"], info["dirty"]
-
 def build_audit_prompt(repo_path: str, branch: str, role_name: str) -> str:
     return (
-        f"Run a READ-ONLY technical & operational audit of '{repo_path}' (branch: '{branch}') under role '{role_name}'.\n"
-        "Do NOT modify any files. Inspect the workspace and output a Markdown table:\n"
-        "| Audit ID | Area | Severity | Finding | Recommended Fix |\n"
-        "| :--- | :--- | :--- | :--- | :--- |\n"
-        "Followed by the top 3 immediate action items."
+        f"Run a READ-ONLY technical & operational audit of `{repo_path}` (branch `{branch}`) from the perspective of **{role_name}**.\n"
+        "Inspect key files, configs, dependencies, security posture, and docs without modifying any files.\n"
+        "Output ONLY a concise Markdown findings table (`Audit ID`, `Area`, `Severity`, `Finding`, `Recommended Fix`) "
+        "followed by your Top 3 Immediate Action Items."
     )
 
 def build_review_prompt(repo_path: str, branch: str, role_name: str) -> str:
     return (
-        f"Run a READ-ONLY pre-commit code & security review on branch '{branch}' in '{repo_path}' (Role: {role_name}):\n"
-        "1. Run git branch --show-current, git status --short, and git diff --stat (plus git diff on modified files).\n"
-        "2. Check changes for security regressions, exposed secrets, or breaking changes.\n"
-        "3. Do NOT commit or push yet. Summarize your review strictly as:\n\n"
-        f"### Pre-Commit Review (Branch: {branch})\n"
-        "| File | Change Type | Security & Quality Check | Risk Level | Notes |\n"
-        "| :--- | :--- | :--- | :--- | :--- |\n\n"
-        "### Readiness Verdict\n"
-        f"- **Branch Verified:** {branch}\n"
-        "- **Recommendation:** Ready to commit / Needs fixes first"
+        f"Run a READ-ONLY pre-commit code & security review of `{repo_path}` (branch `{branch}`) as **{role_name}**.\n"
+        "Run `git status` and `git diff` (do NOT modify files or commit).\n"
+        "Output ONLY a concise Markdown review table (`File`, `Risk`, `Check`, `Recommendation`) and a final Ready-to-Push verdict."
     )
 
-def save_report(repo_path: str, branch: str, role_key: str, content: str, kind: str = "audit") -> str:
-    today = datetime.date.today().isoformat()
-    reports_dir = os.path.join(os.path.expanduser("~/.cora-vault"), os.path.basename(repo_path), "reports")
-    os.makedirs(reports_dir, exist_ok=True)
-    path = os.path.join(reports_dir, f"{today}-{branch}-{role_key}-{kind}.md")
+def save_report(repo_path: str, branch: str, role: str, content: str, kind: str = "audit") -> Path:
+    proj = os.path.basename(os.path.abspath(os.path.expanduser(repo_path)))
+    report_dir = Path.home() / ".cora-vault" / proj / "reports"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    date_str = datetime.date.today().isoformat()
+    safe_branch = branch.replace("/", "-")
+    fname = f"{date_str}-{safe_branch}-{role}-{kind}.md"
+    path = report_dir / fname
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(f"# CORA {kind.title()} Report ({today} | Branch: {branch} | Role: {role_key})\n\n{content.strip()}\n")
+        f.write(content)
     console.print(f"[bold magenta]✓ Saved {kind.title()} Report →[/bold magenta] [cyan]{path}[/cyan]")
     return path
 
 async def suggest_commit_message(bot, repo_path: str) -> str:
     """Uses the active local LLM to draft a Conventional Commit message from git diff."""
     try:
-        status = subprocess.run(
-            ["git", "status", "--short"], cwd=repo_path, capture_output=True, text=True
-        ).stdout.strip()
-        diff = subprocess.run(
-            ["git", "diff", "--stat"], cwd=repo_path, capture_output=True, text=True
-        ).stdout.strip()
-        patch = subprocess.run(
-            ["git", "diff", "-U2"], cwd=repo_path, capture_output=True, text=True
-        ).stdout.strip()[:2500]
+        status = subprocess.run(["git", "status", "--short"], cwd=repo_path, capture_output=True, text=True).stdout.strip()
+        diff = subprocess.run(["git", "diff", "--stat"], cwd=repo_path, capture_output=True, text=True).stdout.strip()
+        patch = subprocess.run(["git", "diff", "-U2"], cwd=repo_path, capture_output=True, text=True).stdout.strip()[:2500]
         if not status and not diff:
             return "chore: update via CORA-Agentic"
-
         prompt = (
             "Generate ONE concise Conventional Commit message (e.g., 'feat(cli): add ...' or 'fix(vault): resolve ...') "
             "for these changes. Output ONLY the single-line commit message with no quotes, markdown, or extra text:\n\n"
@@ -121,14 +104,8 @@ async def suggest_commit_message(bot, repo_path: str) -> str:
 
 async def suggest_release_note(bot, repo_path: str, session_turns: list | None = None) -> str:
     """Generates a concise functional release summary from git diff, recent vault sessions, and commits."""
-    diff_stat = subprocess.run(
-        ["git", "diff", "--stat"], cwd=repo_path, capture_output=True, text=True
-    ).stdout.strip()
-    diff_patch = subprocess.run(
-        ["git", "diff", "-U1"], cwd=repo_path, capture_output=True, text=True
-    ).stdout.strip()[:2500]
-
-    # Pull recent task descriptions from current session OR latest saved vault session
+    diff_stat = subprocess.run(["git", "diff", "--stat"], cwd=repo_path, capture_output=True, text=True).stdout.strip()
+    diff_patch = subprocess.run(["git", "diff", "-U1"], cwd=repo_path, capture_output=True, text=True).stdout.strip()[:2500]
     task_notes = []
     if session_turns:
         task_notes = [x.get("prompt", "").strip().splitlines()[0][:80] for x in session_turns[-3:] if x.get("prompt")]
@@ -138,11 +115,7 @@ async def suggest_release_note(bot, repo_path: str, session_turns: list | None =
         if past and past[0].get("turns"):
             task_notes = [x.get("prompt", "").strip().splitlines()[0][:80] for x in past[0]["turns"][-3:] if x.get("prompt")]
 
-    recent_commits = subprocess.run(
-        ["git", "log", "-n", "4", "--pretty=format:%s"], cwd=repo_path, capture_output=True, text=True
-    ).stdout.strip()
-
-    # Deterministic fallback built from added symbols / diff headers (never raw filenames alone)
+    recent_commits = subprocess.run(["git", "log", "-n", "4", "--pretty=format:%s"], cwd=repo_path, capture_output=True, text=True).stdout.strip()
     added_defs = [
         ln[1:].strip().split("(")[0].replace("def ", "")
         for ln in diff_patch.splitlines()
@@ -177,5 +150,4 @@ async def suggest_release_note(bot, repo_path: str, session_turns: list | None =
                 return clean[:150]
         except Exception:
             pass
-
     return fallback

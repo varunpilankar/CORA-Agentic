@@ -273,6 +273,31 @@ async def handle_git_workflow(repo_path: str, ask_first: bool = False, bot=None)
     else:
         subprocess.run(["git", "push", "-u", "origin", info["branch"]], cwd=repo_path)
 
+def render_resumed_history(session: SessionManager, max_items: int = 5):
+    """Displays a visual recap of past turns whenever a session is resumed."""
+    turns = session.data.get("turns", [])
+    if not turns:
+        return
+    lines = []
+    for idx, turn in enumerate(turns[-max_items:], max(1, len(turns) - max_items + 1)):
+        p_short = turn["prompt"].replace("\n", " ").strip()[:85]
+        r_short = turn["response"].replace("\n", " ").strip()[:110]
+        lines.append(
+            f"[bold bright_cyan]T-{idx:02d}[/bold bright_cyan] [bright_white][{turn['time']}][/bright_white] "
+            f"[bold bright_magenta]{turn['role']}[/bold bright_magenta] @ [bright_green]{turn['branch']}[/bright_green]\n"
+            f"  [bold bright_white]Prompt:[/bold bright_white] {p_short}\n"
+            f"  [dim]Result:[/dim] [bright_white]{r_short}...[/bright_white]"
+        )
+    console.print(
+        Panel(
+            "\n\n".join(lines),
+            title=f"[bold bright_cyan]↺ Resumed Session History ({session.session_id} • {len(turns)} total turn(s))[/bold bright_cyan]",
+            subtitle="[dim]Full transcript: /logs • Switch session: /session[/dim]",
+            border_style="cyan",
+            padding=(0, 1),
+        )
+    )
+
 def select_or_resume_session(repo_path: str) -> SessionManager:
     existing = list_sessions(repo_path)
     if existing:
@@ -554,6 +579,8 @@ async def run_cli():
 
         console.clear()
         render_hud_dashboard(active_repo, git_info, session, profile, active_role_key, sub_names, model_info, active_model_key, hw)
+        if session.data.get("turns") and task_counter == len(session.data["turns"]):
+            render_resumed_history(session)
 
         async with Agent(cfg) as bot:
             while True:
@@ -881,6 +908,7 @@ async def run_cli():
                                 session = SessionManager(active_repo, session_id=picked_s["session_id"]) if picked_s else SessionManager(active_repo)
                             task_counter = len(session.data["turns"])
                             console.print(f"[bold green]✓ Active session: {session.session_id}[/bold green]")
+                            render_resumed_history(session)
                             continue
 
                         # 8. View Session Transcript
@@ -1133,15 +1161,15 @@ async def run_cli():
                         # 13. Read-Only Audit
                         if parsed_cmd == "audit":
                             out = await stream_response(bot, build_audit_prompt(active_repo, branch, profile["name"]), "AUDIT", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names, exec_mode="READ-ONLY")
-                            save_report(active_repo, branch, active_role_key, out, kind="audit")
                             session.record_turn(branch, active_role_key, active_model_key, "audit", out, "read-only")
+                            save_report(active_repo, branch, active_role_key, out, kind="audit")
                             continue
 
                         # 14. Read-Only Pre-Commit Review
                         if parsed_cmd == "review":
                             out = await stream_response(bot, build_review_prompt(active_repo, branch, profile["name"]), "REVIEW", active_repo, branch, model_info["display_name"], profile["name"], [], sub_names, exec_mode="READ-ONLY")
-                            save_report(active_repo, branch, active_role_key, out, kind="review")
                             session.record_turn(branch, active_role_key, active_model_key, "review", out, "read-only")
+                            save_report(active_repo, branch, active_role_key, out, kind="review")
                             continue
 
                         # 15. General Task Execution (with smart role-mismatch check)
