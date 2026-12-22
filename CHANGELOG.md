@@ -2,6 +2,15 @@
 
 All notable changes to **CORA-Agentic** are documented in this file.
 
+## [0.5.3] - 2026-12-22
+### Changed
+- Enhanced CLI panel to display live and previously used agent status indicators
+- `a68a39f` release: v0.5.2 - Sanitize slash-containing branch names in report paths, display resumed
+- `f7880cd` release: v0.5.1 - Sanitize slash-containing branch names in save_report()
+- `388488b` fix(cli): guard google.antigravity import for headless CI test environments
+- `624768a` ci: install prompt_toolkit and package in no-deps mode for clean Ubuntu test runs
+- `4d8da39` release: v0.5.0 - unify version sync, add date+time timestamps, live tool+output tok/s & task prompt banners
+
 ## [0.5.2] - 2026-12-22
 ### Changed
 - Sanitize slash-containing branch names in report paths, display resumed session history recap on startup, and guard headless CI imports

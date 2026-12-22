@@ -327,6 +327,7 @@ def render_panel(
     role_name: str,
     sub_names: list[str],
     active_sub: str,
+    used_subs: set[str] | None,
     tool_count: int,
     log: list[str],
     text: str,
@@ -364,7 +365,7 @@ def render_panel(
             f"[bold bright_green]✓ {task_id}[/bold bright_green] • [bold]{exec_mode}[/bold] • "
             f"[bright_white]{time_span} ({elapsed:.1f}s)[/bright_white] • "
             f"[bright_cyan]~{in_tokens} in + ~{out_tokens} gen = ~{total_tokens} tok[/bright_cyan] ([bright_green]{tok_per_sec:.1f} tok/s[/bright_green]) • "
-            f"[bright_yellow]{tool_count} tool(s)[/bright_yellow] • [bright_white]Vault {latest_snap}[/bright_white]"
+            f"[bright_magenta]Agents: {', '.join(sorted(used_subs)) if used_subs else role_name}[/bright_magenta] • [bright_yellow]{tool_count} tool(s)[/bright_yellow] • [bright_white]Vault {latest_snap}[/bright_white]"
         )
         body_items = [Text.from_markup(prompt_banner.rstrip()), out_block] if prompt_banner else [out_block]
         return Panel(
@@ -379,10 +380,15 @@ def render_panel(
     top_split.add_column(ratio=3)
     top_split.add_column(ratio=2)
 
-    pills = [
-        f"[bold black on bright_green] ⚡ {s} [/bold black on bright_green]" if s == active_sub else f"[bright_white]• {s}[/bright_white]"
-        for s in sub_names
-    ]
+    seen = used_subs or set()
+    pills = []
+    for s in sub_names:
+        if s == active_sub:
+            pills.append(f"[bold black on bright_green] ⚡ {s} (LIVE) [/bold black on bright_green]")
+        elif s in seen:
+            pills.append(f"[bold bright_cyan]✓ {s}[/bold bright_cyan]")
+        else:
+            pills.append(f"[dim]• {s}[/dim]")
     roster_line = "  ".join(pills) if pills else f"[cyan]{role_name}[/cyan]"
 
     trace_lines = [f"[bold]Roster:[/bold] {roster_line}   [bold]Mode:[/bold] {mode_badge}", ""]
@@ -433,6 +439,7 @@ async def stream_response(
     global active_live
     subs = sub_names or []
     active_sub = subs[0] if subs else ""
+    used_subs: set[str] = {active_sub} if active_sub else set()
     tool_count = 0
     tool_tokens = 0
     full_text = ""
@@ -444,7 +451,7 @@ async def stream_response(
     stop_hb = asyncio.Event()
 
     with Live(
-        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview),
+        render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, "", False, 0.0, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview),
         console=console,
         refresh_per_second=10,
     ) as live:
@@ -452,7 +459,7 @@ async def stream_response(
 
         async def heartbeat():
             while not stop_hb.is_set():
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, full_text, False, time.monotonic() - start, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
                 await asyncio.sleep(0.12)
 
         hb = asyncio.create_task(heartbeat())
@@ -463,8 +470,11 @@ async def stream_response(
                 if isinstance(item, str):
                     full_text += item
                     for s in subs:
-                        if s in item:
+                        if s in item and s != active_sub:
                             active_sub = s
+                            used_subs.add(s)
+                            t_stamp = datetime.datetime.now().strftime("%H:%M:%S")
+                            log.append(f"[bright_white][{t_stamp}][/bright_white] [bold bright_magenta]↳ Delegated to {s}[/bold bright_magenta]")
                 else:
                     cls_name = type(item).__name__
                     delta = getattr(item, "text", None) or getattr(item, "delta", None)
@@ -487,12 +497,13 @@ async def stream_response(
                             for s in subs:
                                 if s in str(args) or s in str(tname):
                                     active_sub = s
+                                    used_subs.add(s)
                             log_event(repo, "TOOL_CALL", {"tool": tname, "args": str(args)[:200]})
                             t_stamp = datetime.datetime.now().strftime("%H:%M:%S")
                             line = f"[bright_white][{t_stamp}][/bright_white] [bold bright_yellow]⚡ {tname}[/bold bright_yellow] → [bright_cyan]{str(args)[:55]}[/bright_cyan]"
                             if not log or log[-1] != line:
                                 log.append(line)
-                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
+                live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, full_text, False, elapsed, started_at, "", exec_mode, in_tokens, tool_tokens, task_preview))
         except (KeyboardInterrupt, asyncio.CancelledError):
             full_text += "\n\n*[Interrupted]*"
         except Exception as err:
@@ -503,7 +514,7 @@ async def stream_response(
             active_live = None
         total_elapsed = time.monotonic() - start
         finished_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens, tool_tokens, task_preview))
+        live.update(render_panel(task_id, repo, branch, model_name, role_name, subs, active_sub, used_subs, tool_count, log, full_text, True, total_elapsed, started_at, finished_at, exec_mode, in_tokens, tool_tokens, task_preview))
     return full_text
 
 async def run_cli():
