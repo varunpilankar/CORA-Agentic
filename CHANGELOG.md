@@ -2,6 +2,15 @@
 
 All notable changes to **CORA-Agentic** are documented in this file.
 
+## [0.5.1] - 2026-12-22
+### Changed
+- Sanitize slash-containing branch names in save_report()
+- `388488b` fix(cli): guard google.antigravity import for headless CI test environments
+- `624768a` ci: install prompt_toolkit and package in no-deps mode for clean Ubuntu test runs
+- `4d8da39` release: v0.5.0 - unify version sync, add date+time timestamps, live tool+output tok/s & task prompt banners
+- `9ff5968` docs: refactor and professionalize project documentation
+- `08ff698` release: v0.4.0 - add /queue batch orchestrator, live telemetry, high-contrast HUD & updated docs
+
 ## [0.5.0] - 2026-12-22
 ### Changed
 - Add /queue overnight batch orchestrator with per-task snapshots, high-contrast 3-column Mission Control HUD, live tok/s telemetry, and strict context budgeting
